@@ -51,7 +51,9 @@ export function useMemberNames() {
   return useMemo(() => {
     const map = new Map<string, string>();
     for (const m of data ?? []) map.set(m.user_id, m.display_name);
-    return (id: string | null | undefined) => (id ? (map.get(id) ?? "Former member") : "Nobody");
+    // Until the list arrives we do not know the name, which is not the same as a former member.
+    const unknown = data ? "Former member" : "…";
+    return (id: string | null | undefined) => (id ? (map.get(id) ?? unknown) : "Nobody");
   }, [data]);
 }
 

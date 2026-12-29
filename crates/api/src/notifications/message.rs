@@ -7,7 +7,7 @@ use super::{EventKind, EventPayload, PersonRef};
 use crate::integrations::discord::{AllowedMentions, DiscordMessage, Embed, EmbedField, EmbedFooter};
 
 const INK: u32 = 0x1A1A17;
-const SIGNAL: u32 = 0xF2C200;
+const ACCENT: u32 = 0x2456F5;
 const ALERT: u32 = 0xC8341E;
 
 pub struct RenderOptions<'a> {
@@ -72,7 +72,7 @@ pub fn render(kind: EventKind, payload: &EventPayload, opts: &RenderOptions) -> 
                 field("Next rotation", format_time(next, tz), false);
             }
             let cause = if payload.cause.as_deref() == Some("override") { "Override in effect" } else { "On-call handover" };
-            (format!("{schedule}: {cause}"), None, SIGNAL)
+            (format!("{schedule}: {cause}"), None, ACCENT)
         }
         EventKind::RotationApproaching => {
             let (layer, person) = if payload.layer.as_deref() == Some("secondary") { ("Secondary", &payload.secondary) } else { ("Primary", &payload.primary) };
@@ -117,7 +117,7 @@ pub fn render(kind: EventKind, payload: &EventPayload, opts: &RenderOptions) -> 
                 field("Reason", escape(reason), false);
             }
             let verb = if kind == EventKind::OverrideCreated { "override added" } else { "override canceled" };
-            (format!("{schedule}: {verb}"), None, if kind == EventKind::OverrideCreated { SIGNAL } else { INK })
+            (format!("{schedule}: {verb}"), None, if kind == EventKind::OverrideCreated { ACCENT } else { INK })
         }
         EventKind::DeliveryFailed => (
             "OncallKit could not deliver a notification".into(),

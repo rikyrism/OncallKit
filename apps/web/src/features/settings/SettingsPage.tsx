@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import { useCan, useMe, useMembers } from "@/lib/queries";
 import type { Organization } from "@/lib/types";
-import { Button, ConfirmDialog, Field, Input, Loading, PageHeader, Panel, Select, useToast } from "@/components/ui";
+import { Button, ConfirmDialog, Field, Input, Loading, Page, PageHeader, Panel, Select, useToast } from "@/components/ui";
 import { allTimezones } from "@/lib/time";
 
 export function SettingsPage() {
@@ -40,11 +40,11 @@ export function SettingsPage() {
   if (!values) return <Loading />;
   const editable = can("manage_organization");
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
-      <PageHeader title="Settings" lead={editable ? "Organization details. Only the owner can change these." : "Only the organization owner can change these settings."} />
+    <Page>
+      <PageHeader title="Settings" lead={editable ? undefined : "Only the organization owner can change these settings."} />
       <Panel title="Organization">
         <form
-          className="flex max-w-lg flex-col gap-4"
+          className="flex max-w-md flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate();
@@ -71,10 +71,10 @@ export function SettingsPage() {
       </Panel>
       {can("transfer_ownership") && (
         <Panel title="Transfer ownership">
-          <p className="mb-4 max-w-xl">The new owner gets full control, and you become an admin. This cannot be undone by you afterwards.</p>
-          <div className="flex max-w-lg flex-wrap items-end gap-3">
+          <p className="mb-4 max-w-md text-ink-soft">The new owner gets full control, and you become an admin. This cannot be undone by you afterwards.</p>
+          <div className="flex max-w-md flex-col gap-3 sm:flex-row sm:items-end [&>div]:flex-1">
             <Field label="New owner" htmlFor="owner">
-              <Select id="owner" className="w-64" value={newOwner} onChange={(e) => setNewOwner(e.target.value)}>
+              <Select id="owner" value={newOwner} onChange={(e) => setNewOwner(e.target.value)}>
                 <option value="">Choose a member…</option>
                 {(members.data ?? [])
                   .filter((m) => m.user_id !== me?.user.user_id)
@@ -94,6 +94,6 @@ export function SettingsPage() {
       <ConfirmDialog open={confirm} title="Transfer ownership?" confirmLabel="Transfer ownership" onClose={() => setConfirm(false)} onConfirm={() => transfer.mutate()} busy={transfer.isPending}>
         You will become an admin of {values.name}.
       </ConfirmDialog>
-    </div>
+    </Page>
   );
 }

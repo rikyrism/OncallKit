@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Archive, Bell, BellOff, CalendarPlus, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 import { api, errorMessage, query } from "@/lib/api";
 import { keys, useCan, useMemberNames, useMembers, useTeams } from "@/lib/queries";
 import type { OnCallNow, Override, ScheduleDetail, Shift, Transition } from "@/lib/types";
-import { Button, ConfirmDialog, Dialog, ErrorNote, Field, Input, LinkButton, Loading, Panel, Select, Tag, cx, useToast } from "@/components/ui";
-import { browserTimezone, formatDateTime, formatDay, formatLong, formatTime, localDateKey, relative, toLocalInput, zoneLabel } from "@/lib/time";
-import { Timeline, toneFor } from "./Timeline";
+import { Button, ConfirmDialog, Dialog, DialogActions, ErrorNote, Field, FormError, IconButton, Input, Loading, MoreMenu, Page, PageHeader, Panel, Segmented, Select, Tag, cx, useToast } from "@/components/ui";
+import { Avatar, initials, Person, usePersonTone } from "@/components/person";
+import { ShiftRing } from "@/components/ShiftRing";
+import { browserTimezone, formatDateTime, formatDay, formatLong, formatTime, localDateKey, toLocalInput, zoneLabel } from "@/lib/time";
+import { Timeline } from "./Timeline";
 import { STATE_LABEL, rotationText } from "./SchedulesPage";
 import { SubscribeDialog } from "@/features/settings/CalendarFeeds";
 import { RequestSwapDialog } from "@/features/swaps/SwapsPage";
@@ -19,33 +21,19 @@ function OnCallField({ s, displayTz }: { s: ScheduleDetail; displayTz: string })
   const p = s.on_call.primary;
   const sec = s.on_call.secondary;
   return (
-    <section className="rise bg-signal px-5 py-6 text-signal-ink md:px-8 md:py-8" aria-label="On call now">
-      {!p && <p className="text-3xl font-semibold tracking-[-0.02em]">{s.state === "not_started" ? `Starts ${formatLong(s.start_at, displayTz)}` : "Nobody is on call now"}</p>}
+    <section className="card p-5 md:p-8" aria-label="On call now">
+      {!p && <p className="text-xl font-semibold tracking-[-0.015em]">{s.state === "not_started" ? `Starts ${formatLong(s.start_at, displayTz)}` : "Nobody is on call now"}</p>}
       {p && (
-        <div className="grid gap-6 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] md:items-end">
-          <div>
-            <p className="text-display font-semibold">{name(p.user_id)}</p>
-            <p className="mt-3 text-lg">On call now as primary{p.source.kind === "override" ? ", covering by override" : ""}.</p>
+        <div className="flex items-center gap-5 md:gap-8">
+          <ShiftRing start={p.start} end={p.end} className="size-24 md:size-32" />
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-2 text-sm text-ink-soft">On call now {p.source.kind === "override" && <Tag tone="accent">Override</Tag>}</p>
+            <p className="mt-0.5 line-clamp-2 pb-[0.08em] text-display font-semibold wrap-anywhere">{name(p.user_id)}</p>
+            <p className="tabular mt-1.5 text-sm text-ink-soft">
+              {formatDateTime(p.start, displayTz)} to {formatDateTime(p.end, displayTz)} {zoneLabel(displayTz)}
+              {sec && <span className="block">Backup: {name(sec.user_id)}</span>}
+            </p>
           </div>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-base">
-            <div>
-              <dt>Secondary</dt>
-              <dd className="text-lg font-semibold">{sec ? name(sec.user_id) : "None"}</dd>
-            </div>
-            <div>
-              <dt>Until</dt>
-              <dd className="text-lg font-semibold tabular">
-                {formatDay(p.end, displayTz)}, {formatTime(p.end, displayTz)}
-              </dd>
-            </div>
-            <div className="col-span-2">
-              <dt className="sr-only">Shift</dt>
-              <dd>
-                Shift began {formatDateTime(p.start, displayTz)} {zoneLabel(displayTz)}.
-                {s.on_call.next_rotation_at && ` Next rotation ${relative(s.on_call.next_rotation_at)}.`}
-              </dd>
-            </div>
-          </dl>
         </div>
       )}
     </section>
@@ -68,23 +56,22 @@ function WhoIsOnCallAt({ s, displayTz }: { s: ScheduleDetail; displayTz: string 
       <Field label={`Moment (${s.timezone})`} htmlFor="who-at">
         <Input id="who-at" type="datetime-local" value={local} onChange={(e) => setLocal(e.target.value)} />
       </Field>
-      {q.data && (
-        <dl className="mt-5 grid grid-cols-2 gap-4">
-          <div>
-            <dt className="text-sm">Primary</dt>
-            <dd className="text-2xl font-semibold tracking-[-0.02em]">{q.data.primary ? name(q.data.primary.user_id) : "Nobody"}</dd>
-          </div>
-          <div>
-            <dt className="text-sm">Secondary</dt>
-            <dd className="text-2xl font-semibold tracking-[-0.02em]">{q.data.secondary ? name(q.data.secondary.user_id) : "Nobody"}</dd>
-          </div>
-          {q.data.primary && (
-            <p className="col-span-2 text-sm">
-              Shift {formatDateTime(q.data.primary.start, displayTz)} to {formatDateTime(q.data.primary.end, displayTz)} {zoneLabel(displayTz)}
-            </p>
-          )}
-        </dl>
-      )}
+      <dl className="mt-5 grid grid-cols-2 gap-4">
+        {(["primary", "secondary"] as const).map((layer) => {
+          const shift = q.data?.[layer];
+          return (
+            <div key={layer} className="min-w-0">
+              <dt className="mb-1.5 text-sm text-ink-soft">{layer === "primary" ? "Primary" : "Secondary"}</dt>
+              <dd>
+                <Person id={shift?.user_id} name={q.data ? (shift ? name(shift.user_id) : "Nobody") : "…"} />
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      <p className="tabular mt-4 min-h-[1.45em] text-sm text-ink-soft">
+        {q.data?.primary && `Shift ${formatDateTime(q.data.primary.start, displayTz)} to ${formatDateTime(q.data.primary.end, displayTz)} ${zoneLabel(displayTz)}`}
+      </p>
     </Panel>
   );
 }
@@ -119,7 +106,7 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
   const from = new Date(Date.UTC(y, m - 1, 1) - 2 * 86_400_000).toISOString();
   const to = new Date(Date.UTC(y, m, 1) + 2 * 86_400_000).toISOString();
   const shifts = useQuery({ queryKey: ["assignments", s.id, from, to], queryFn: () => api.get<Shift[]>(`/schedules/${s.id}/assignments${query({ from, to })}`) });
-  const order = useMemo(() => Array.from(new Set((shifts.data ?? []).map((x) => x.user_id))), [shifts.data]);
+  const tone = usePersonTone();
   const today = localDateKey(new Date(), displayTz);
 
   const byDay = useMemo(() => {
@@ -143,18 +130,21 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
 
   return (
     <div>
-      <div className="mb-4 flex items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={() => shift(-1)} aria-label="Previous month">
-          <ChevronLeft className="size-5" />
-        </Button>
-        <h3 className="min-w-44 text-center text-lg font-semibold">{new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(first)}</h3>
-        <Button size="sm" variant="ghost" onClick={() => shift(1)} aria-label="Next month">
-          <ChevronRight className="size-5" />
-        </Button>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-medium">{new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(first)}</h3>
+        <div className="flex">
+          <IconButton label="Previous month" onClick={() => shift(-1)}>
+            <ChevronLeft className="size-5" />
+          </IconButton>
+          <IconButton label="Next month" onClick={() => shift(1)}>
+            <ChevronRight className="size-5" />
+          </IconButton>
+        </div>
       </div>
-      <div className="grid grid-cols-7 gap-1 text-sm" role="grid" aria-label="Primary on-call calendar">
+      {/* Always six weeks tall, so changing month never moves what is below. */}
+      <div className="grid grid-cols-7 grid-rows-[auto_repeat(6,minmax(3.75rem,1fr))] gap-1 text-sm md:grid-rows-[auto_repeat(6,minmax(4.75rem,1fr))]" role="group" aria-label="Primary on-call calendar">
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-          <div key={d} className="px-2 pb-1 font-medium" role="columnheader">
+          <div key={d} className="px-1 pb-1 text-xs text-ink-soft md:px-2">
             {d}
           </div>
         ))}
@@ -165,15 +155,25 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
           const key = `${month}-${String(i + 1).padStart(2, "0")}`;
           const list = byDay.get(key) ?? [];
           return (
-            <div key={key} role="gridcell" className={cx("min-h-20 bg-surface-2 p-1.5 md:min-h-24", key === today && "outline-2 -outline-offset-2 outline-[var(--ink)]")}>
-              <div className="mb-1 font-semibold tabular">{i + 1}</div>
+            <div key={key} className="min-w-0 rounded-lg bg-surface-2/60 p-1 md:p-1.5">
+              <div className={cx("tabular mb-1 inline-flex size-5 items-center justify-center rounded-full text-xs md:size-6", key === today ? "bg-accent font-semibold text-accent-ink" : "text-ink-soft")}>{i + 1}</div>
               <div className="flex flex-col gap-0.5">
-                {list.slice(0, 3).map((sh) => {
+                {list.slice(0, 2).map((sh) => {
                   const startsToday = localDateKey(sh.start, displayTz) === key;
+                  const who = name(sh.user_id);
                   return (
-                    <span key={sh.start} className={cx("truncate px-1.5 py-0.5 text-xs font-medium", toneFor(sh.user_id, order))} title={`${name(sh.user_id)} ${formatDateTime(sh.start, displayTz)} to ${formatDateTime(sh.end, displayTz)}`}>
-                      {startsToday ? `${formatTime(sh.start, displayTz)} ` : ""}
-                      {name(sh.user_id)}
+                    <span
+                      key={sh.start}
+                      className={cx("overflow-hidden whitespace-nowrap rounded px-1 py-0.5 text-center text-[0.6875rem] font-medium leading-tight md:text-ellipsis md:px-1.5 md:text-left", tone(sh.user_id))}
+                      title={`${who} ${formatDateTime(sh.start, displayTz)} to ${formatDateTime(sh.end, displayTz)}`}
+                    >
+                      <span className="md:hidden" aria-hidden>
+                        {initials(who)}
+                      </span>
+                      <span className="max-md:sr-only">
+                        {startsToday ? `${formatTime(sh.start, displayTz)} ` : ""}
+                        {who}
+                      </span>
                     </span>
                   );
                 })}
@@ -190,26 +190,33 @@ function UpcomingList({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
   const name = useMemberNames();
   const q = useQuery({ queryKey: ["upcoming", s.id], queryFn: () => api.get<Transition[]>(`/schedules/${s.id}/upcoming${query({ limit: 30 })}`) });
   if (q.isLoading) return <Loading />;
-  if (!q.data?.length) return <p>No hand-overs in the next six months.</p>;
+  if (!q.data?.length) return <p className="text-ink-soft">No hand-overs in the next six months.</p>;
   return (
-    <ol className="flex flex-col gap-4">
+    <ol className="divide-y divide-line">
       {q.data.map((t) => (
-        <li key={`${t.layer}-${t.at}`} className="grid gap-x-6 md:grid-cols-[14rem_1fr]">
-          <time dateTime={t.at} className="tabular">
-            <span className="font-semibold">{formatDay(t.at, displayTz)}</span> {formatTime(t.at, displayTz)} {zoneLabel(displayTz, new Date(t.at))}
-          </time>
-          <span>
-            <span className="font-semibold">{t.user_id ? name(t.user_id) : "Coverage ends"}</span> takes {t.layer}
-            {t.previous_user_id && ` from ${name(t.previous_user_id)}`}
-            {t.shift?.source.kind === "override" && " (override)"}
+        <li key={`${t.layer}-${t.at}`} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+          <Avatar id={t.user_id} name={t.user_id ? name(t.user_id) : "–"} />
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium wrap-anywhere">{t.user_id ? name(t.user_id) : "Coverage ends"}</span>
+            <span className="block text-sm text-ink-soft">
+              {t.layer === "primary" ? "Primary" : "Secondary"}
+              {t.previous_user_id && `, after ${name(t.previous_user_id)}`}
+              {t.shift?.source.kind === "override" && " (override)"}
+            </span>
           </span>
+          <time dateTime={t.at} className="shrink-0 text-right">
+            <span className="block">{formatDay(t.at, displayTz)}</span>
+            <span className="block text-sm text-ink-soft">
+              {formatTime(t.at, displayTz)} {zoneLabel(displayTz, new Date(t.at))}
+            </span>
+          </time>
         </li>
       ))}
     </ol>
   );
 }
 
-function OverrideDialog({ s, open, onClose }: { s: ScheduleDetail; open: boolean; onClose: () => void }) {
+function OverrideForm({ s, onClose }: { s: ScheduleDetail; onClose: () => void }) {
   const members = useMembers();
   const qc = useQueryClient();
   const toast = useToast();
@@ -225,8 +232,8 @@ function OverrideDialog({ s, open, onClose }: { s: ScheduleDetail; open: boolean
     },
   });
   return (
-    <Dialog open={open} onClose={onClose} title="Add an override">
-      <p className="mb-5 text-base">Someone covers part of the rotation, for leave, holidays or an emergency swap. The rotation resumes afterwards.</p>
+    <>
+      <p className="mb-5 text-ink-soft">Someone covers part of the rotation, then it resumes by itself.</p>
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -250,7 +257,7 @@ function OverrideDialog({ s, open, onClose }: { s: ScheduleDetail; open: boolean
             ))}
           </Select>
         </Field>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label={`From (${zoneLabel(s.timezone)})`} htmlFor="ov-start">
             <Input id="ov-start" type="datetime-local" required value={form.start_local} onChange={(e) => setForm({ ...form, start_local: e.target.value })} />
           </Field>
@@ -261,15 +268,15 @@ function OverrideDialog({ s, open, onClose }: { s: ScheduleDetail; open: boolean
         <Field label="Reason" htmlFor="ov-reason" hint="Optional. Shown in Discord.">
           <Input id="ov-reason" value={form.reason} maxLength={500} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Annual leave" />
         </Field>
-        {save.error && <p role="alert" className="text-danger">{errorMessage(save.error)}</p>}
-        <div className="mt-2 flex justify-end gap-2">
+        {save.error && <FormError>{errorMessage(save.error)}</FormError>}
+        <DialogActions>
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={save.isPending || !form.user_id}>
             Add override
           </Button>
-        </div>
+        </DialogActions>
       </form>
-    </Dialog>
+    </>
   );
 }
 
@@ -293,16 +300,16 @@ function OverridesPanel({ s, displayTz }: { s: ScheduleDetail; displayTz: string
   return (
     <Panel title="Overrides">
       {current.length === 0 ? (
-        <p>No current or upcoming overrides.</p>
+        <p className="text-ink-soft">No current or upcoming overrides.</p>
       ) : (
         <ul className="flex flex-col gap-4">
           {current.map((o) => (
             <li key={o.id} className="flex items-start justify-between gap-4">
-              <div>
-                <p className="font-semibold">
+              <div className="min-w-0">
+                <p className="font-medium wrap-anywhere">
                   {name(o.user_id)} covers {o.layer}
                 </p>
-                <p className="text-sm tabular">
+                <p className="tabular text-sm text-ink-soft wrap-anywhere">
                   {formatDateTime(o.start_at, displayTz)} to {formatDateTime(o.end_at, displayTz)}
                   {o.reason && ` · ${o.reason}`}
                 </p>
@@ -366,119 +373,126 @@ export function ScheduleDetailPage() {
     },
   });
 
-  if (q.isLoading) return <Loading />;
+  if (q.isLoading) return <DetailSkeleton />;
   if (q.error || !q.data) return <ErrorNote error={q.error ?? new Error("Schedule not found")} retry={() => q.refetch()} />;
   const s = q.data;
   const displayTz = tzChoice === "schedule" ? s.timezone : browserTimezone();
   const team = teams.data?.find((t) => t.id === s.team_id);
   const editable = can("manage_schedules") && s.status !== "archived";
+  const paused = s.status === "paused";
+  const sameZone = browserTimezone() === s.timezone;
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
-      <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="text-base">
-            <Link to="/schedules" className="underline-offset-4 hover:underline">
+    <Page>
+      <PageHeader
+        eyebrow={
+          <>
+            <Link to="/schedules" className="link">
               Schedules
             </Link>
             {team && (
               <>
-                {" · "}
-                <Link to={`/teams/${team.id}`} className="underline-offset-4 hover:underline">
+                {" / "}
+                <Link to={`/teams/${team.id}`} className="link">
                   {team.name}
                 </Link>
               </>
             )}
-          </p>
-          <h1 className="mt-1 text-title font-semibold">{s.name}</h1>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Tag tone={STATE_LABEL[s.state].tone}>{STATE_LABEL[s.state].text}</Tag>
-            <span className="text-base">
-              {rotationText(s)} · {s.timezone}
-            </span>
-          </div>
-          {s.description && <p className="mt-3 max-w-2xl text-lg">{s.description}</p>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {editable && (
-            <>
+          </>
+        }
+        title={s.name}
+        lead={s.description || undefined}
+        actions={
+          <>
+            {editable && (
               <Button variant="primary" onClick={() => setOverrideOpen(true)}>
                 Add override
               </Button>
-              <LinkButton to={`/schedules/${id}/edit`}>Edit</LinkButton>
-              <Button onClick={() => setStatus.mutate(s.status === "paused" ? "active" : "paused")}>{s.status === "paused" ? "Resume notifications" : "Pause notifications"}</Button>
-            </>
-          )}
-          <Button onClick={() => setSwapOpen(true)}>Ask for a swap</Button>
-          <Button onClick={() => setSubscribeOpen(true)}>Add to calendar</Button>
-          {editable && (
-            <Button variant="ghost" onClick={() => setArchiveOpen(true)}>
-              Archive
-            </Button>
-          )}
-        </div>
-        <SubscribeDialog open={subscribeOpen} onClose={() => setSubscribeOpen(false)} scheduleId={s.id} scheduleName={s.name} />
-        <RequestSwapDialog open={swapOpen} onClose={() => setSwapOpen(false)} scheduleId={s.id} />
-      </header>
+            )}
+            <Button onClick={() => setSwapOpen(true)}>Ask for a swap</Button>
+            <MoreMenu
+              label="More actions"
+              items={[
+                editable && { label: "Edit", icon: <Pencil />, to: `/schedules/${id}/edit` },
+                { label: "Add to calendar", icon: <CalendarPlus />, onSelect: () => setSubscribeOpen(true) },
+                editable && {
+                  label: paused ? "Resume notifications" : "Pause notifications",
+                  icon: paused ? <Bell /> : <BellOff />,
+                  onSelect: () => setStatus.mutate(paused ? "active" : "paused"),
+                },
+                editable && { label: "Archive", icon: <Archive />, danger: true, onSelect: () => setArchiveOpen(true) },
+              ]}
+            />
+          </>
+        }
+      >
+        <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm text-ink-soft">
+          <Tag tone={STATE_LABEL[s.state].tone}>{STATE_LABEL[s.state].text}</Tag>
+          {rotationText(s)} · {s.timezone}
+        </p>
+      </PageHeader>
 
       <OnCallField s={s} displayTz={displayTz} />
 
       <Panel
+        title={view === "timeline" ? "Next two weeks" : view === "calendar" ? "Calendar" : "Hand-overs"}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
-            <div role="tablist" aria-label="View" className="flex bg-surface-2 p-1">
-              {(["timeline", "calendar", "list"] as View[]).map((v) => (
-                <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cx("px-3 py-1.5 text-base capitalize", view === v ? "bg-surface font-semibold" : "hover:bg-surface-3")}>
-                  {v}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 text-base">
-              <span className="sr-only">Show times in</span>
-              <Select className="h-9" value={tzChoice} onChange={(e) => setTzChoice(e.target.value as "schedule" | "browser")}>
+          <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+            {!sameZone && (
+              <Select quiet aria-label="Show times in" className="h-9! max-w-full text-sm! sm:w-52" value={tzChoice} onChange={(e) => setTzChoice(e.target.value as "schedule" | "browser")}>
                 <option value="schedule">{s.timezone} (schedule)</option>
                 <option value="browser">{browserTimezone()} (yours)</option>
               </Select>
-            </label>
+            )}
+            <Segmented
+              label="View"
+              className="max-sm:w-full"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "timeline", label: "Timeline" },
+                { value: "calendar", label: "Calendar" },
+                { value: "list", label: "List" },
+              ]}
+            />
           </div>
         }
-        title={view === "timeline" ? "Next two weeks" : view === "calendar" ? "Calendar" : "Upcoming hand-overs"}
       >
         {view === "timeline" &&
-          (shifts.data ? <Timeline shifts={shifts.data} from={range.from} to={range.to} timezone={displayTz} name={name} now={new Date()} /> : <Loading />)}
+          (shifts.data ? <Timeline shifts={shifts.data} from={range.from} to={range.to} timezone={displayTz} name={name} now={new Date()} /> : <div className={s.rotation?.secondary.length ? "h-[11.4rem]" : "h-[6.35rem]"} />)}
         {view === "calendar" && <CalendarView s={s} displayTz={displayTz} />}
         {view === "list" && <UpcomingList s={s} displayTz={displayTz} />}
       </Panel>
 
-      <div className="grid gap-6 md:gap-8 xl:grid-cols-2">
+      <div className="grid items-start gap-6 md:gap-4 md:grid-cols-2">
         <WhoIsOnCallAt s={s} displayTz={displayTz} />
         <OverridesPanel s={s} displayTz={displayTz} />
       </div>
 
       <Panel title="Configuration">
-        <dl className="grid gap-x-10 gap-y-5 md:grid-cols-3">
+        <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-3">
           <div>
-            <dt className="text-sm">Starts</dt>
-            <dd className="font-semibold">{formatLong(s.start_at, displayTz)}</dd>
+            <dt className="text-sm text-ink-soft">Starts</dt>
+            <dd>{formatLong(s.start_at, displayTz)}</dd>
           </div>
           <div>
-            <dt className="text-sm">Ends</dt>
-            <dd className="font-semibold">{s.end_at ? formatLong(s.end_at, displayTz) : "Open-ended"}</dd>
+            <dt className="text-sm text-ink-soft">Ends</dt>
+            <dd>{s.end_at ? formatLong(s.end_at, displayTz) : "Open-ended"}</dd>
           </div>
           <div>
-            <dt className="text-sm">Reminders</dt>
-            <dd className="font-semibold">
+            <dt className="text-sm text-ink-soft">Reminders</dt>
+            <dd>
               {s.reminder_offsets_minutes.length ? s.reminder_offsets_minutes.map((m) => (m >= 1440 ? `${m / 1440} d` : m >= 60 ? `${m / 60} h` : `${m} min`)).join(", ") + " before" : "None"}
               {s.notify_on_boundary ? ", plus each hand-over" : ""}
             </dd>
           </div>
-          <div className="md:col-span-3">
-            <dt className="text-sm">Rotation history</dt>
+          <div className="sm:col-span-3">
+            <dt className="text-sm text-ink-soft">Rotation history</dt>
             <dd>
-              <ol className="mt-2 flex max-w-3xl flex-col gap-2">
+              <ol className="mt-1 flex max-w-3xl flex-col gap-1.5">
                 {[...s.versions].reverse().map((v) => (
-                  <li key={v.id} className="text-base">
-                    <span className="font-semibold">From {formatDateTime(v.effective_from, displayTz)}:</span> every {v.interval} {v.unit}; primary {v.primary.map(name).join(" → ") || "nobody"}
+                  <li key={v.id} className="wrap-anywhere">
+                    From {formatDateTime(v.effective_from, displayTz)}: every {v.interval} {v.interval === 1 ? v.unit.replace(/s$/, "") : v.unit}; primary {v.primary.map(name).join(" → ") || "nobody"}
                     {v.secondary.length > 0 && `; secondary ${v.secondary.map(name).join(" → ")}`}
                   </li>
                 ))}
@@ -488,10 +502,29 @@ export function ScheduleDetailPage() {
         </dl>
       </Panel>
 
-      <OverrideDialog key={String(overrideOpen)} s={s} open={overrideOpen} onClose={() => setOverrideOpen(false)} />
+      <SubscribeDialog open={subscribeOpen} onClose={() => setSubscribeOpen(false)} scheduleId={s.id} scheduleName={s.name} />
+      <RequestSwapDialog open={swapOpen} onClose={() => setSwapOpen(false)} scheduleId={s.id} />
+      <Dialog open={overrideOpen} onClose={() => setOverrideOpen(false)} title="Add an override">
+        <OverrideForm s={s} onClose={() => setOverrideOpen(false)} />
+      </Dialog>
       <ConfirmDialog open={archiveOpen} title={`Archive ${s.name}?`} confirmLabel="Archive schedule" onClose={() => setArchiveOpen(false)} onConfirm={() => archive.mutate()} busy={archive.isPending}>
         Nobody will be on call from this schedule and its pending notifications are withdrawn. Its history and audit trail are kept.
       </ConfirmDialog>
+    </Page>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div role="status" className="flex flex-col gap-6 md:gap-8">
+      <span className="sr-only">Loading…</span>
+      <div className="flex h-24 flex-col gap-3">
+        <span className="skeleton h-3 w-20" />
+        <span className="skeleton h-8 w-56" />
+        <span className="skeleton h-3 w-40" />
+      </div>
+      <div className="card h-34 md:h-48" />
+      <div className="card h-56" />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import type { CalendarFeed, CreatedCalendarFeed } from "@/lib/types";
-import { Button, buttonClass, ConfirmDialog, Dialog, Input, Loading, Panel, useToast } from "@/components/ui";
+import { Button, buttonClass, ConfirmDialog, Dialog, DialogActions, FormError, Input, Panel, useToast } from "@/components/ui";
 import { browserTimezone, formatDateTime, relative } from "@/lib/time";
 
 const FEEDS_KEY = ["calendar-feeds"] as const;
@@ -42,7 +42,7 @@ export function SubscribeDialog({
     <Dialog open={open} onClose={close} title="Add to your calendar">
       {created ? (
         <div className="flex flex-col gap-4">
-          <p className="text-lg">
+          <p className="text-ink-soft">
             This link is shown once. Your calendar app checks it every hour or so, so changes to the schedule
             show up by themselves.
           </p>
@@ -52,7 +52,7 @@ export function SubscribeDialog({
             onFocus={(e) => e.currentTarget.select()}
             aria-label="Calendar link"
           />
-          <ul className="flex flex-col gap-2 text-base">
+          <ul className="flex flex-col gap-2">
             <li>
               <strong>Google Calendar:</strong> Other calendars, +, From URL, then paste the link.
             </li>
@@ -63,7 +63,13 @@ export function SubscribeDialog({
           <p className="text-sm text-ink-soft">
             Anyone who has the link can see these shifts. Revoke it on your profile page if it leaks.
           </p>
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogActions>
+            <Button variant="ghost" onClick={close}>
+              Done
+            </Button>
+            <a href={created.webcal_url} className={buttonClass()}>
+              Open in calendar app
+            </a>
             <Button
               variant="primary"
               onClick={async () => {
@@ -73,29 +79,21 @@ export function SubscribeDialog({
             >
               Copy link
             </Button>
-            <a href={created.webcal_url} className={buttonClass()}>
-              Open in calendar app
-            </a>
-            <Button onClick={close}>Done</Button>
-          </div>
+          </DialogActions>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          <p className="text-lg">
+          <p className="text-ink-soft">
             Get a private link that shows {what} in Google Calendar, Apple Calendar or Outlook, from 30 days
             ago to 6 months ahead.
           </p>
-          {create.error && (
-            <p role="alert" className="text-danger">
-              {errorMessage(create.error)}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
+          {create.error && <FormError>{errorMessage(create.error)}</FormError>}
+          <DialogActions>
             <Button onClick={close}>Cancel</Button>
             <Button variant="primary" onClick={() => create.mutate()} disabled={create.isPending}>
               Create link
             </Button>
-          </div>
+          </DialogActions>
         </div>
       )}
     </Dialog>
@@ -124,18 +122,18 @@ export function CalendarFeedsPanel() {
       title="Calendar"
       actions={
         <Button size="sm" onClick={() => setSubscribeOpen(true)}>
-          Add my shifts to a calendar
+          Add my shifts
         </Button>
       }
     >
-      {feeds.isLoading && <Loading />}
+      {feeds.isLoading && <p className="text-ink-soft">Loading…</p>}
       {feeds.data && feeds.data.length === 0 && (
-        <p>No calendar links yet. Add your shifts to see them next to your meetings.</p>
+        <p className="text-ink-soft">No calendar links yet. Add your shifts to see them next to your meetings.</p>
       )}
       <ul className="flex flex-col gap-4">
         {(feeds.data ?? []).map((f) => (
-          <li key={f.id} className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+          <li key={f.id} className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
               <p className="font-medium">
                 {f.schedule_name ? `All shifts of ${f.schedule_name}` : "My shifts"}
               </p>

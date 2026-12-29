@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { useMe } from "@/lib/queries";
-import { ErrorNote, Loading } from "@/components/ui";
+import { Empty, ErrorNote, LinkButton, Loading } from "@/components/ui";
 import { AppLayout } from "./Layout";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { SetupPage } from "@/features/auth/SetupPage";
@@ -25,7 +25,7 @@ import { GuidePage } from "@/features/guide/GuidePage";
 export function RequireAuth({ children, needsOrg = true }: { children: ReactNode; needsOrg?: boolean }) {
   const { data: me, isLoading, error, refetch } = useMe();
   const location = useLocation();
-  if (isLoading) return <div className="px-6"><Loading /></div>;
+  if (isLoading) return <div className="px-6 py-4"><Loading /></div>;
   if (error) return <div className="p-6"><ErrorNote error={error} retry={() => refetch()} /></div>;
   if (!me) return <Navigate to={`/login?return_to=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   if (needsOrg && !me.active_organization_id) return <Navigate to="/setup" replace />;
@@ -62,9 +62,8 @@ export function App() {
 
 function NotFound() {
   return (
-    <div className="py-10">
-      <h1 className="text-title font-semibold">Nothing here</h1>
-      <p className="mt-3 text-lg">This page does not exist, or you do not have access to it.</p>
-    </div>
+    <Empty title="Nothing here" action={<LinkButton to="/">Back to the overview</LinkButton>}>
+      This page does not exist, or you do not have access to it.
+    </Empty>
   );
 }

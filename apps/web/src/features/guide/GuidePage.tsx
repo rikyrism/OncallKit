@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Check, GripVertical } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, GripVertical } from "lucide-react";
 import { useCan, useIntegrations, useMe, useMemberNames, useMembers, useOverview, useSchedules, useTeams } from "@/lib/queries";
 import type { Member, Overview } from "@/lib/types";
-import { cx } from "@/components/ui";
+import { buttonClass, cx, LinkButton, Tag } from "@/components/ui";
+import { Logo } from "@/app/Logo";
 import { zoneLabel } from "@/lib/time";
 
 /**
@@ -14,41 +15,16 @@ import { zoneLabel } from "@/lib/time";
 
 type StepState = "done" | "open" | "untracked";
 
-// ---------- motion: parts of each step rise in as the step scrolls into view ----------
-
-function useReveal<T extends Element>() {
-  const ref = useRef<T>(null);
-  const [shown, setShown] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || shown) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShown(true);
-          io.disconnect();
-        }
-      },
-      { rootMargin: "0px 0px -10% 0px" },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [shown]);
-  /** Class for the nth part (0, 1, 2…) of the revealed block. */
-  const part = (n: number) => (shown ? cx("rise", n === 1 && "rise-2", n === 2 && "rise-3", n >= 3 && "rise-4") : "reveal-wait");
-  return { ref, part };
-}
-
 // ---------- small pieces ----------
 
 /** A path through menus, shown as the words on the buttons to press. */
 function Path({ parts }: { parts: string[] }) {
   return (
-    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-base">
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-sm">
       {parts.map((p, i) => (
         <span key={p} className="inline-flex items-center gap-1.5">
-          {i > 0 && <ArrowRight aria-hidden className="size-4 text-ink-soft" />}
-          <span className="bg-surface-2 px-2 py-0.5 font-medium">{p}</span>
+          {i > 0 && <ArrowRight aria-hidden className="size-3.5 text-ink-soft" />}
+          <span className="rounded-md bg-surface-3/60 px-2 py-0.5 font-medium">{p}</span>
         </span>
       ))}
     </p>
@@ -58,11 +34,11 @@ function Path({ parts }: { parts: string[] }) {
 function StateTag({ state }: { state: StepState }) {
   if (state === "untracked") return null;
   return state === "done" ? (
-    <span className="inline-flex items-center gap-1 bg-signal px-2 py-0.5 text-base font-semibold text-signal-ink">
-      <Check aria-hidden className="size-4" strokeWidth={2.5} /> Done
-    </span>
+    <Tag tone="ok">
+      <Check aria-hidden className="-ml-0.5 mr-1 size-3.5" strokeWidth={2.5} /> Done
+    </Tag>
   ) : (
-    <span className="bg-surface-2 px-2 py-0.5 text-base font-medium">To do</span>
+    <Tag>To do</Tag>
   );
 }
 
@@ -83,10 +59,8 @@ const discordMention = "rounded-[3px] bg-[#5865f24d] px-0.5 text-[#c9cdfb]";
 
 function BotAvatar() {
   return (
-    <span aria-hidden className="mt-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-signal">
-      <svg viewBox="0 0 32 32" className="size-6">
-        <path d="M9 23V9h4v10h10v4z" fill="#141413" />
-      </svg>
+    <span aria-hidden className="mt-0.5 inline-flex size-10 shrink-0 overflow-hidden rounded-full">
+      <Logo className="size-10" />
     </span>
   );
 }
@@ -100,7 +74,7 @@ interface EmbedField {
 /** A message from the OncallKit webhook as Discord draws it, in Discord's own colours. */
 function DiscordMessage({ channel, time, title, fields, tag, label }: { channel: string; time: string; title: string; fields: EmbedField[]; tag?: string | null; label: string }) {
   return (
-    <figure data-ui aria-label={label} className="flex flex-col bg-[#313338] text-[15px] leading-[1.375] text-[#dbdee1]">
+    <figure data-ui aria-label={label} className="flex flex-col overflow-hidden rounded-card bg-[#313338] text-[15px] leading-[1.375] text-[#dbdee1]">
       <figcaption className="flex items-center gap-2 bg-[#2b2d31] px-4 py-3 font-semibold text-[#f2f3f5]">
         <span aria-hidden className="text-xl leading-none text-[#80848e]">
           #
@@ -121,7 +95,7 @@ function DiscordMessage({ channel, time, title, fields, tag, label }: { channel:
             </p>
           )}
           <div className="mt-1.5 flex max-w-[520px] overflow-hidden rounded-[4px] bg-[#2b2d31]">
-            <span aria-hidden className="w-1 shrink-0 bg-signal" />
+            <span aria-hidden className="w-1 shrink-0 bg-[#2456f5]" />
             <div className="min-w-0 px-4 pb-4 pt-3">
               <p className="font-semibold text-[#00a8fc]">{title}</p>
               <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
@@ -144,7 +118,7 @@ function DiscordMessage({ channel, time, title, fields, tag, label }: { channel:
 /** Discord: Server Settings, Integrations, Webhooks, with a new webhook opened. */
 function DiscordWebhooks({ channel }: { channel: string }) {
   return (
-    <figure data-ui aria-label="Discord's webhook settings with Copy Webhook URL highlighted" className="flex flex-col gap-4 bg-[#313338] p-5 text-[14px] text-[#dbdee1]">
+    <figure data-ui aria-label="Discord's webhook settings with Copy Webhook URL highlighted" className="flex flex-col gap-4 rounded-card bg-[#313338] p-5 text-[14px] text-[#dbdee1]">
       <p className="text-[20px] font-semibold text-[#f2f3f5]">Webhooks</p>
       <p className="text-[#b5bac1]">Webhooks are a simple way to post messages from other apps and websites into Discord.</p>
       <span className="w-fit rounded-[3px] bg-[#5865f2] px-4 py-2 font-medium text-white">New Webhook</span>
@@ -167,7 +141,7 @@ function DiscordWebhooks({ channel }: { channel: string }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-3">
-          <span className="rounded-[3px] bg-[#4e5058] px-4 py-2 font-medium text-white ring-2 ring-signal ring-offset-2 ring-offset-[#2b2d31]">Copy Webhook URL</span>
+          <span className="rounded-[3px] bg-[#4e5058] px-4 py-2 font-medium text-white ring-2 ring-[#6f95ff] ring-offset-2 ring-offset-[#2b2d31]">Copy Webhook URL</span>
           <span className="rounded-[3px] px-4 py-2 font-medium text-[#ff8082]">Delete Webhook</span>
         </div>
       </div>
@@ -178,7 +152,7 @@ function DiscordWebhooks({ channel }: { channel: string }) {
 function FakeCheck({ on, label }: { on: boolean; label: string }) {
   return (
     <span className="flex items-center gap-2.5">
-      <span aria-hidden className={cx("inline-flex size-4 items-center justify-center", on ? "bg-ink text-ground" : "border-2 border-ink-soft")}>
+      <span aria-hidden className={cx("inline-flex size-4.5 shrink-0 items-center justify-center rounded", on ? "bg-accent text-accent-ink" : "border border-field-line")}>
         {on && <Check className="size-3" strokeWidth={3} />}
       </span>
       {label}
@@ -189,15 +163,15 @@ function FakeCheck({ on, label }: { on: boolean; label: string }) {
 /** OncallKit: the Connect Discord form, filled in. */
 function ConnectForm({ channel }: { channel: string }) {
   return (
-    <figure data-ui aria-label="OncallKit's Connect Discord form, filled in" className="flex flex-col gap-4 bg-surface p-5 text-base md:p-6">
-      <p className="text-2xl font-semibold tracking-[-0.02em]">Connect Discord</p>
+    <figure data-ui aria-label="OncallKit's Connect Discord form, filled in" className="card flex flex-col gap-4 p-5 md:p-6">
+      <p className="text-lg font-semibold tracking-[-0.01em]">Connect Discord</p>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Name</span>
-        <span className="border border-surface-3 bg-ground px-3 py-2">#{channel}</span>
+        <span className="rounded-field border border-field-line px-3 py-2">#{channel}</span>
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Webhook URL</span>
-        <span className="truncate border border-surface-3 bg-ground px-3 py-2">https://discord.com/api/webhooks/1234567890/••••••••</span>
+        <span className="truncate rounded-field border border-field-line px-3 py-2">https://discord.com/api/webhooks/1234567890/••••••••</span>
       </div>
       <div className="flex flex-col gap-2">
         <span className="font-medium">Events</span>
@@ -207,8 +181,8 @@ function ConnectForm({ channel }: { channel: string }) {
       </div>
       <FakeCheck on label="Mention people" />
       <div className="flex gap-2">
-        <span className="bg-signal px-4 py-2 font-semibold text-signal-ink">Save</span>
-        <span className="bg-surface-2 px-4 py-2 font-semibold ring-2 ring-signal ring-offset-2 ring-offset-surface">Send test</span>
+        <span className="rounded-field bg-ink px-4 py-2 font-medium text-ground">Save</span>
+        <span className="rounded-field bg-surface-2 px-4 py-2 font-medium ring-2 ring-[#6f95ff] ring-offset-2 ring-offset-surface">Send test</span>
       </div>
     </figure>
   );
@@ -217,15 +191,15 @@ function ConnectForm({ channel }: { channel: string }) {
 /** OncallKit: the invitation dialog with its one-time link. */
 function InviteForm() {
   return (
-    <figure data-ui aria-label="OncallKit's invitation dialog showing a one-time link" className="flex flex-col gap-4 bg-surface p-5 text-base md:p-6">
-      <p className="text-2xl font-semibold tracking-[-0.02em]">Invite someone</p>
+    <figure data-ui aria-label="OncallKit's invitation dialog showing a one-time link" className="card flex flex-col gap-4 p-5 md:p-6">
+      <p className="text-lg font-semibold tracking-[-0.01em]">Invite someone</p>
       <p>
         Send this link to <strong>sari@acme.test</strong>. It works only for that Google account and expires in 7 days. It is shown once.
       </p>
-      <span className="truncate border border-surface-3 bg-ground px-3 py-2">https://oncall.acme.test/invite/k3J9…</span>
+      <span className="truncate rounded-field border border-field-line px-3 py-2">https://oncall.acme.test/invite/k3J9…</span>
       <div className="flex justify-end gap-2">
-        <span className="bg-signal px-4 py-2 font-semibold text-signal-ink">Copy link</span>
-        <span className="bg-surface-2 px-4 py-2 font-semibold">Done</span>
+        <span className="rounded-field bg-ink px-4 py-2 font-medium text-ground">Copy link</span>
+        <span className="rounded-field bg-surface-2 px-4 py-2 font-medium">Done</span>
       </div>
     </figure>
   );
@@ -234,22 +208,22 @@ function InviteForm() {
 /** OncallKit: the parts of the schedule form that matter, with the organization's own people. */
 function ScheduleForm({ people }: { people: string[] }) {
   return (
-    <figure data-ui aria-label="OncallKit's schedule form: start, rotation length, order and reminders" className="flex flex-col gap-4 bg-surface p-5 text-base md:p-6">
+    <figure data-ui aria-label="OncallKit's schedule form: start, rotation length, order and reminders" className="card flex flex-col gap-4 p-5 md:p-6">
       <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-3">
         <div className="flex flex-col gap-1.5">
           <span className="font-medium">Starts</span>
-          <span className="border border-surface-3 bg-ground px-3 py-2 tabular">Mon 2 Nov, 09:00</span>
+          <span className="rounded-field border border-field-line px-3 py-2 tabular">Mon 2 Nov, 09:00</span>
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="font-medium">Every</span>
-          <span className="border border-surface-3 bg-ground px-3 py-2 tabular">7 days</span>
+          <span className="rounded-field border border-field-line px-3 py-2 tabular">7 days</span>
         </div>
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="font-medium">Primary rotation</span>
-        <ol className="flex flex-col gap-1">
+        <ol className="flex flex-col divide-y divide-line rounded-field border border-line">
           {people.map((p) => (
-            <li key={p} className="flex items-center gap-2 bg-surface-2 px-3 py-2">
+            <li key={p} className="flex items-center gap-2 px-3 py-2">
               <GripVertical aria-hidden className="size-4 text-ink-soft" />
               {p}
             </li>
@@ -269,7 +243,7 @@ function ScheduleForm({ people }: { people: string[] }) {
 /** Discord: the menu on a person's name, with Copy User ID. */
 function DiscordUserMenu({ person, id }: { person: string; id: string }) {
   return (
-    <figure data-ui aria-label="Discord's menu on a person, with Copy User ID highlighted" className="flex flex-col gap-4 bg-[#313338] p-5 text-[14px] text-[#dbdee1] sm:flex-row sm:items-start">
+    <figure data-ui aria-label="Discord's menu on a person, with Copy User ID highlighted" className="flex flex-col gap-4 rounded-card bg-[#313338] p-5 text-[14px] text-[#dbdee1] sm:flex-row sm:items-start">
       <p className="flex items-center gap-3">
         <span aria-hidden className="inline-flex size-10 items-center justify-center rounded-full bg-[#5865f2] text-base font-semibold text-white">
           {person.charAt(0)}
@@ -283,7 +257,7 @@ function DiscordUserMenu({ person, id }: { person: string; id: string }) {
           </li>
         ))}
         <li className="mt-1 flex items-center justify-between gap-3 rounded-[2px] bg-[#4752c4] px-2 py-1.5 text-white">
-          Copy User ID <span className="truncate text-[11px] opacity-80">{id}</span>
+          <span className="shrink-0">Copy User ID</span> <span className="truncate text-[11px] opacity-80">{id}</span>
         </li>
       </ul>
     </figure>
@@ -361,24 +335,23 @@ function handoverFields(l: Live): EmbedField[] {
 // ---------- a step ----------
 
 function Step({ id, title, state, picture, flip, children, action }: { id: string; title: string; state: StepState; picture: ReactNode; flip?: boolean; children: ReactNode; action?: { to: string; label: string } }) {
-  const { ref, part } = useReveal<HTMLLIElement>();
   return (
-    <li ref={ref} id={id} className="grid scroll-mt-6 items-start gap-8 lg:grid-cols-2 lg:gap-14">
-      <div className={cx("flex min-w-0 flex-col gap-4 text-lg", flip && "lg:order-2")}>
-        <div className={cx("flex flex-wrap items-center gap-x-4 gap-y-2", part(0))}>
-          <h2 className="text-title font-semibold">{title}</h2>
+    <li id={id} className="grid scroll-mt-10 items-center gap-6 lg:grid-cols-2 lg:gap-12">
+      <div className={cx("flex min-w-0 flex-col gap-3", flip && "lg:order-2")}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="text-xl font-semibold tracking-[-0.015em]">{title}</h2>
           <StateTag state={state} />
         </div>
-        <div className={cx("flex flex-col gap-4", part(1))}>
+        <div className="flex flex-col gap-3 text-ink-soft [&_strong]:font-medium [&_strong]:text-ink">
           {children}
           {action && (
-            <Link to={action.to} className="inline-flex w-fit items-center gap-2 bg-surface-2 px-4 py-2.5 text-base font-semibold transition-[background-color,transform] hover:-translate-y-0.5 hover:bg-surface-3 active:translate-y-0">
-              {action.label} <ArrowRight aria-hidden className="size-4" />
-            </Link>
+            <LinkButton to={action.to} className="mt-1 w-fit text-ink">
+              {action.label}
+            </LinkButton>
           )}
         </div>
       </div>
-      <div className={cx("min-w-0", flip && "lg:order-1", part(2))}>{picture}</div>
+      <div className={cx("min-w-0", flip && "lg:order-1")}>{picture}</div>
     </li>
   );
 }
@@ -395,7 +368,6 @@ export function GuidePage() {
   const overview = useOverview();
   const teams = useTeams();
   const name = useMemberNames();
-  const close = useReveal<HTMLElement>();
 
   const ints = integrations.data ?? [];
   const mentionOn = ints.some((i) => i.enabled && i.mention_users);
@@ -428,59 +400,72 @@ export function GuidePage() {
   const trackedKeys = (Object.keys(states) as (keyof typeof states)[]).filter((k) => states[k] !== "untracked");
   const done = trackedKeys.filter((k) => states[k] === "done").length;
   const nextKey = trackedKeys.find((k) => states[k] === "open");
+  const checking = members.isPending || schedules.isPending || (admin && integrations.isPending);
 
   return (
-    <div className="flex flex-col gap-20 md:gap-32">
-      <section className="flex flex-col gap-10">
-        <h1 className="rise text-display font-semibold text-balance">From zero to a Discord ping</h1>
-        <div className="grid items-start gap-10 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] xl:gap-14">
-          <div className="rise rise-2 flex min-w-0 flex-col gap-6">
-            <p className="max-w-xl text-xl">
-              Six steps, about ten minutes. Then your team's channel hears who is on call the moment the pager moves, with a reminder before every shift.
-            </p>
-            {trackedKeys.length > 0 && (
-              <div className="flex flex-col gap-4">
-                <p className="text-lg">
-                  <strong className="tabular">
-                    {done} of {trackedKeys.length}
-                  </strong>{" "}
-                  {done === trackedKeys.length ? "done. Your organization is fully set up." : "done in your organization so far."}
-                </p>
-                <div aria-hidden className="flex h-2 w-full max-w-md gap-1">
-                  {trackedKeys.map((k) => (
-                    <span key={k} className={cx("flex-1 transition-colors", states[k] === "done" ? "bg-signal" : "bg-surface-3")} />
+    <div className="flex flex-col gap-16 md:gap-24">
+      <section className="grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
+        <div className="flex min-w-0 flex-col gap-5">
+          <h1 className="rise text-display font-semibold">From zero to a Discord ping</h1>
+          <p className="rise rise-2 max-w-md text-lg text-ink-soft">Six steps, about ten minutes. Then your channel hears who is on call the moment the pager moves.</p>
+          {/* Holds the place of the progress below, at the same height, while it is worked out. */}
+          {checking && (
+            <div className="flex flex-col gap-4">
+              <div className="max-w-md">
+                <div aria-hidden className="flex h-1.5 gap-1">
+                  {Array.from({ length: admin ? 5 : 2 }, (_, i) => (
+                    <span key={i} className="flex-1 rounded-full bg-surface-3" />
                   ))}
                 </div>
-                {nextKey && (
-                  <a
-                    href={`#${nextKey}`}
-                    className="inline-flex w-fit items-center gap-2 bg-signal px-5 py-3 font-semibold text-signal-ink transition-transform hover:-translate-y-0.5 active:translate-y-0"
-                  >
-                    Next: {titles[nextKey].charAt(0).toLowerCase() + titles[nextKey].slice(1)} <ArrowRight aria-hidden className="size-4" />
-                  </a>
-                )}
+                <p className="mt-2 text-sm text-ink-soft">Checking what is done…</p>
               </div>
-            )}
-          </div>
-          <div className="rise rise-3 flex min-w-0 flex-col gap-3">
-            <DiscordMessage
-              label="The hand-over message in Discord"
-              channel={channel}
-              time={shortTime(live.at, live.tz)}
-              title={`${live.schedule}: On-call handover`}
-              fields={handoverFields(live)}
-              tag={live.primaryTag}
-            />
-            <p className="text-base text-ink-soft">
-              {live.example
-                ? "An example of the hand-over message. Once a schedule is running, this shows your own."
-                : `The hand-over message as your channel would see it right now, from ${live.schedule}.${live.primaryTag ? "" : " Tag people (below) to turn the name into a mention."}`}
-            </p>
-          </div>
+              <span aria-hidden className={buttonClass("secondary", "md", "invisible w-fit")}>
+                Next
+              </span>
+            </div>
+          )}
+          {!checking && trackedKeys.length > 0 && (
+            <div className="flex flex-col gap-4">
+              <div className="max-w-md">
+                <div aria-hidden className="flex h-1.5 gap-1">
+                  {trackedKeys.map((k) => (
+                    <span key={k} className={cx("flex-1 rounded-full", states[k] === "done" ? "bg-accent" : "bg-surface-3")} />
+                  ))}
+                </div>
+                <p className="mt-2 text-sm text-ink-soft">
+                  <strong className="tabular font-medium text-ink">
+                    {done} of {trackedKeys.length}
+                  </strong>{" "}
+                  {done === trackedKeys.length ? "done. Your organization is fully set up." : "done so far."}
+                </p>
+              </div>
+              {nextKey && (
+                <a href={`#${nextKey}`} className={buttonClass("primary", "md", "w-fit max-w-full")}>
+                  <span className="truncate">Next: {titles[nextKey].charAt(0).toLowerCase() + titles[nextKey].slice(1)}</span>
+                  <ArrowDown aria-hidden className="size-4 shrink-0" />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="rise rise-3 flex min-w-0 flex-col gap-3">
+          <DiscordMessage
+            label="The hand-over message in Discord"
+            channel={channel}
+            time={shortTime(live.at, live.tz)}
+            title={`${live.schedule}: On-call handover`}
+            fields={handoverFields(live)}
+            tag={live.primaryTag}
+          />
+          <p className="px-1 text-sm text-ink-soft">
+            {live.example
+              ? "An example of the hand-over message. Once a schedule is running, this shows your own."
+              : `The hand-over message as your channel would see it right now, from ${live.schedule}.${live.primaryTag ? "" : " Tag people (below) to turn the name into a mention."}`}
+          </p>
         </div>
       </section>
 
-      <ol className="flex list-none flex-col gap-20 md:gap-28">
+      <ol className="flex list-none flex-col gap-16 md:gap-24">
         <Step id="webhook" title={titles.webhook} state={states.webhook} picture={<DiscordWebhooks channel={channel} />}>
           <p>A webhook is a private address that lets OncallKit post into one channel. You need the Manage Webhooks permission on the Discord server.</p>
           <Path parts={["Server Settings", "Integrations", "Webhooks", "New Webhook"]} />
@@ -496,7 +481,7 @@ export function GuidePage() {
             Paste the webhook URL and choose what this channel should hear. <strong>Rotation hand-over</strong> and <strong>Reminder before a shift</strong> are the pair most teams want.
             Save, then press <strong>Send test</strong>. A test message in Discord means it works; if it fails, OncallKit shows exactly what Discord answered.
           </p>
-          {!admin && <p className="text-ink-soft">Owners and admins connect channels. Ask one of them to do this step.</p>}
+          {!admin && <p>Owners and admins connect channels. Ask one of them to do this step.</p>}
         </Step>
 
         <Step id="people" title={titles.people} state={states.people} picture={<InviteForm />} action={can("manage_members") ? { to: "/users", label: "Open Users" } : undefined}>
@@ -516,14 +501,14 @@ export function GuidePage() {
           action={can("manage_schedules") ? { to: "/schedules/new", label: "Create schedule" } : undefined}
         >
           <Path parts={["Schedules", "Create schedule"]} />
-          <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]">
-            <dt className="font-semibold">Starts</dt>
+          <dl className="grid gap-x-6 gap-y-1 sm:gap-y-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]">
+            <dt className="font-medium text-ink max-sm:mt-2">Starts</dt>
             <dd>The first hand-over. Every later one happens at the same time of day, in the schedule's timezone.</dd>
-            <dt className="font-semibold">Every</dt>
+            <dt className="font-medium text-ink max-sm:mt-2">Every</dt>
             <dd>How long one person holds the pager: 7 days for a weekly rotation, 12 hours for day and night shifts.</dd>
-            <dt className="font-semibold">Primary rotation</dt>
+            <dt className="font-medium text-ink max-sm:mt-2">Primary rotation</dt>
             <dd>The people in the order they take turns. A secondary rotation is an optional backup.</dd>
-            <dt className="font-semibold">Remind</dt>
+            <dt className="font-medium text-ink max-sm:mt-2">Remind</dt>
             <dd>1 week, 24 hours, 1 hour or 15 minutes before a shift starts.</dd>
           </dl>
         </Step>
@@ -544,7 +529,7 @@ export function GuidePage() {
           {!ownId && (
             <p>
               Your own id is not set yet.{" "}
-              <Link to="/profile" className="font-semibold underline underline-offset-4">
+              <Link to="/profile" className="link font-medium text-accent-text">
                 Add it on your profile
               </Link>
               .
@@ -583,9 +568,9 @@ export function GuidePage() {
         </Step>
       </ol>
 
-      <section ref={close.ref} className="grid gap-8 bg-signal p-6 text-signal-ink md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] md:p-10">
-        <h2 className={cx("text-title font-semibold", close.part(0))}>Nothing arrived?</h2>
-        <ul className={cx("flex list-none flex-col gap-4 text-lg", close.part(1))}>
+      <section className="card grid gap-5 p-6 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] md:p-8">
+        <h2 className="text-xl font-semibold tracking-[-0.015em]">Nothing arrived?</h2>
+        <ul className="flex list-none flex-col gap-4 text-ink-soft [&_strong]:font-medium [&_strong]:text-ink">
           <li>
             <strong>Check Notification history.</strong> Every message is listed with Discord's answer. A 404 means the webhook was deleted in Discord: create a new one and paste it under
             Edit. A 429 means Discord asked to slow down; OncallKit retries by itself.

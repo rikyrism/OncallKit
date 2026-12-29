@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, query } from "@/lib/api";
 import { useCan } from "@/lib/queries";
-import type { AuditEntry, Page } from "@/lib/types";
-import { Button, Empty, ErrorNote, Loading, PageHeader, Select } from "@/components/ui";
+import type { AuditEntry, Page as PageOf } from "@/lib/types";
+import { Empty, ErrorNote, Page, PageHeader, Pager, Rows, RowsSkeleton, Select } from "@/components/ui";
 import { browserTimezone, formatDateTime } from "@/lib/time";
 
 const GROUPS = ["schedule", "override", "team", "member", "invitation", "integration", "organization", "delivery"];
@@ -22,59 +22,38 @@ export function AuditPage() {
   const tz = browserTimezone();
   const q = useQuery({
     queryKey: ["audit", action, offset],
-    queryFn: () => api.get<Page<AuditEntry>>(`/audit-logs${query({ action: action ? `${action}.` : "", limit: 50, offset })}`),
+    queryFn: () => api.get<PageOf<AuditEntry>>(`/audit-logs${query({ action: action ? `${action}.` : "", limit: 50, offset })}`),
     enabled: can("view_audit_logs"),
   });
   if (!can("view_audit_logs")) return <ErrorNote error={new Error("Only administrators can see the audit log.")} />;
   return (
-    <div>
+    <Page>
       <PageHeader title="Audit logs" lead="Who changed what, and when. Entries cannot be edited." />
-      <label className="mb-6 flex max-w-xs flex-col gap-1.5 text-base font-medium">
-        Kind of change
-        <Select value={action} onChange={(e) => (setAction(e.target.value), setOffset(0))}>
-          <option value="">Everything</option>
-          {GROUPS.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </Select>
-      </label>
-      {q.isLoading && <Loading />}
+      <Select quiet aria-label="Kind of change" className="sm:max-w-56" value={action} onChange={(e) => (setAction(e.target.value), setOffset(0))}>
+        <option value="">Every kind of change</option>
+        {GROUPS.map((g) => (
+          <option key={g} value={g}>
+            {g.charAt(0).toUpperCase() + g.slice(1)}
+          </option>
+        ))}
+      </Select>
+      {q.isLoading && <RowsSkeleton rows={6} />}
       {q.error && <ErrorNote error={q.error} />}
       {q.data?.items.length === 0 && <Empty title="No entries" />}
       {q.data && q.data.items.length > 0 && (
-        <div className="overflow-x-auto bg-surface">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Who</th>
-                <th>What</th>
-              </tr>
-            </thead>
-            <tbody>
-              {q.data.items.map((e) => (
-                <tr key={e.id}>
-                  <td className="whitespace-nowrap tabular">{formatDateTime(e.created_at, tz)}</td>
-                  <td>{e.actor_name ?? "System"}</td>
-                  <td className="first-letter:uppercase">{describe(e)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Rows label="Audit log">
+          {q.data.items.map((e) => (
+            <li key={e.id} className="grid gap-x-6 px-5 py-3.5 md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_auto] md:px-6">
+              <span className="font-medium wrap-anywhere first-letter:uppercase">{describe(e)}</span>
+              <span className="text-sm text-ink-soft md:leading-6">{e.actor_name ?? "System"}</span>
+              <time dateTime={e.created_at} className="text-sm text-ink-soft md:min-w-36 md:text-right md:leading-6">
+                {formatDateTime(e.created_at, tz)}
+              </time>
+            </li>
+          ))}
+        </Rows>
       )}
-      {q.data && (offset > 0 || q.data.has_more) && (
-        <div className="mt-4 flex gap-2">
-          <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>
-            Newer
-          </Button>
-          <Button size="sm" disabled={!q.data.has_more} onClick={() => setOffset(offset + 50)}>
-            Older
-          </Button>
-        </div>
-      )}
-    </div>
+      {q.data && <Pager offset={offset} hasMore={q.data.has_more} onChange={setOffset} />}
+    </Page>
   );
 }

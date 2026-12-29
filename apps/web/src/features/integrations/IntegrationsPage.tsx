@@ -1,9 +1,29 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Pencil, Power, Trash2 } from "lucide-react";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { keys, useCan, useIntegrations, useTeams } from "@/lib/queries";
 import type { Integration } from "@/lib/types";
-import { Button, Checkbox, ConfirmDialog, Dialog, Empty, ErrorNote, Field, Input, Loading, PageHeader, Select, Tag, useToast } from "@/components/ui";
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Dialog,
+  DialogActions,
+  Empty,
+  ErrorNote,
+  Field,
+  FormError,
+  Input,
+  MoreMenu,
+  Page,
+  PageHeader,
+  Rows,
+  RowsSkeleton,
+  Select,
+  Tag,
+  useToast,
+} from "@/components/ui";
 import { browserTimezone, formatDateTime } from "@/lib/time";
 
 export const EVENT_LABELS: Record<string, string> = {
@@ -25,7 +45,7 @@ export function validateWebhook(url: string): string | null {
   return DISCORD_URL.test(url.trim()) ? null : "Use a Discord webhook URL: https://discord.com/api/webhooks/…";
 }
 
-function IntegrationDialog({ open, onClose, existing }: { open: boolean; onClose: () => void; existing?: Integration }) {
+function IntegrationForm({ onClose, existing }: { onClose: () => void; existing?: Integration }) {
   const teams = useTeams();
   const events = useQuery({ queryKey: ["integration-events"], queryFn: () => api.get<string[]>("/integrations/events") });
   const qc = useQueryClient();
@@ -55,81 +75,95 @@ function IntegrationDialog({ open, onClose, existing }: { open: boolean; onClose
   const toggleEvent = (e: string, on: boolean) => setForm((f) => ({ ...f, events: on ? [...f.events, e] : f.events.filter((x) => x !== e) }));
 
   return (
-    <Dialog open={open} onClose={onClose} title={existing ? `Edit ${existing.name}` : "Connect a Discord channel"} wide>
-      <form
-        className="grid gap-6 md:grid-cols-2"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          setTouched(true);
-          if (!urlError && form.events.length) save.mutate();
-        }}
-      >
-        <div className="flex flex-col gap-4">
-          <Field label="Name" htmlFor="int-name">
-            <Input id="int-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="#devops-oncall" />
-          </Field>
-          <Field
-            label="Webhook URL"
-            htmlFor="int-url"
-            error={touched && urlError ? urlError : undefined}
-            hint={existing ? `Saved: ${existing.webhook_hint}. Leave empty to keep it.` : "In Discord: channel settings, Integrations, Webhooks, New webhook, Copy URL."}
-          >
-            <Input
-              id="int-url"
-              type="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={form.webhook_url}
-              aria-invalid={touched && !!urlError}
-              onChange={(e) => setForm({ ...form, webhook_url: e.target.value })}
-              placeholder={existing ? "••••••••" : "https://discord.com/api/webhooks/…"}
-            />
-          </Field>
-          <Field label="Scope" htmlFor="int-team" hint="Team channels only hear about that team's schedules.">
-            <Select id="int-team" value={form.team_id} onChange={(e) => setForm({ ...form, team_id: e.target.value })}>
-              <option value="">Whole organization</option>
-              {(teams.data ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Message prefix" htmlFor="int-prefix" hint="Optional text before every message.">
-            <Input id="int-prefix" maxLength={200} value={form.message_prefix} onChange={(e) => setForm({ ...form, message_prefix: e.target.value })} />
-          </Field>
-          <Field label="Delivery attempts" htmlFor="int-attempts" hint="Retries back off from 30 seconds up to an hour.">
-            <Input id="int-attempts" type="number" min={1} max={20} value={form.max_attempts} onChange={(e) => setForm({ ...form, max_attempts: Number(e.target.value) })} />
-          </Field>
-          <Checkbox
-            label="Mention people"
-            hint="Pings the person on call, if they added their Discord user id to their profile."
-            checked={form.mention_users}
-            onChange={(e) => setForm({ ...form, mention_users: e.target.checked })}
+    <form
+      className="grid gap-6 md:grid-cols-2"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTouched(true);
+        if (!urlError && form.events.length) save.mutate();
+      }}
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Name" htmlFor="int-name">
+          <Input id="int-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="#devops-oncall" />
+        </Field>
+        <Field
+          label="Webhook URL"
+          htmlFor="int-url"
+          error={touched && urlError ? urlError : undefined}
+          hint={existing ? `Saved: ${existing.webhook_hint}. Leave empty to keep it.` : "In Discord: channel settings, Integrations, Webhooks, New webhook, Copy URL."}
+        >
+          <Input
+            id="int-url"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            value={form.webhook_url}
+            aria-invalid={touched && !!urlError}
+            onChange={(e) => setForm({ ...form, webhook_url: e.target.value })}
+            placeholder={existing ? "••••••••" : "https://discord.com/api/webhooks/…"}
           />
-        </div>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-base font-medium">Send these events</legend>
-          {(events.data ?? Object.keys(EVENT_LABELS)).map((e) => (
-            <Checkbox key={e} label={EVENT_LABELS[e] ?? e} checked={form.events.includes(e)} onChange={(ev) => toggleEvent(e, ev.target.checked)} />
-          ))}
-          {touched && form.events.length === 0 && <p role="alert" className="text-sm text-danger">Choose at least one event.</p>}
-        </fieldset>
-        {save.error && (
-          <p role="alert" className="text-danger md:col-span-2">
-            {errorMessage(save.error)}
-            {save.error instanceof ApiError && save.error.field ? ` (${save.error.field})` : ""}
+        </Field>
+        <Field label="Scope" htmlFor="int-team" hint="Team channels only hear about that team's schedules.">
+          <Select id="int-team" value={form.team_id} onChange={(e) => setForm({ ...form, team_id: e.target.value })}>
+            <option value="">Whole organization</option>
+            {(teams.data ?? []).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Message prefix" htmlFor="int-prefix" hint="Optional text before every message.">
+          <Input id="int-prefix" maxLength={200} value={form.message_prefix} onChange={(e) => setForm({ ...form, message_prefix: e.target.value })} />
+        </Field>
+        <Field label="Delivery attempts" htmlFor="int-attempts" hint="Retries back off from 30 seconds up to an hour.">
+          <Input
+            id="int-attempts"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={20}
+            value={form.max_attempts}
+            onChange={(e) => setForm({ ...form, max_attempts: Number(e.target.value) })}
+          />
+        </Field>
+        <Checkbox
+          label="Mention people"
+          hint="Pings the person on call, if they added their Discord user id to their profile."
+          checked={form.mention_users}
+          onChange={(e) => setForm({ ...form, mention_users: e.target.checked })}
+        />
+      </div>
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2.5 font-medium">Send these events</legend>
+        {(events.data ?? Object.keys(EVENT_LABELS)).map((e) => (
+          <Checkbox key={e} label={EVENT_LABELS[e] ?? e} checked={form.events.includes(e)} onChange={(ev) => toggleEvent(e, ev.target.checked)} />
+        ))}
+        {touched && form.events.length === 0 && (
+          <p role="alert" className="text-sm text-danger">
+            Choose at least one event.
           </p>
         )}
-        <div className="flex justify-end gap-2 md:col-span-2">
+      </fieldset>
+      {save.error && (
+        <div className="md:col-span-2">
+          <FormError>
+            {errorMessage(save.error)}
+            {save.error instanceof ApiError && save.error.field ? ` (${save.error.field})` : ""}
+          </FormError>
+        </div>
+      )}
+      <div className="md:col-span-2">
+        <DialogActions>
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={save.isPending}>
             {existing ? "Save" : "Connect"}
           </Button>
-        </div>
-      </form>
-    </Dialog>
+        </DialogActions>
+      </div>
+    </form>
   );
 }
 
@@ -167,66 +201,79 @@ export function IntegrationsPage() {
 
   if (!can("view_integrations")) return <ErrorNote error={new Error("Only administrators can see integrations.")} />;
 
+  const connect = manage && (
+    <Button variant="primary" onClick={() => setEditing("new")}>
+      Connect Discord
+    </Button>
+  );
+  const existing = editing && editing !== "new" ? editing : undefined;
+
   return (
-    <div>
+    <Page>
       <PageHeader
         title="Integrations"
-        lead="Discord channels that hear about hand-overs, reminders and overrides. Webhook URLs are encrypted at rest and never shown again after saving."
-        actions={manage && <Button variant="primary" onClick={() => setEditing("new")}>Connect Discord</Button>}
+        lead="Discord channels that hear about hand-overs, reminders and overrides. Webhook URLs are encrypted and never shown again."
+        actions={connect}
       />
-      {isLoading && <Loading />}
+      {isLoading && <RowsSkeleton rows={2} />}
       {error && <ErrorNote error={error} retry={() => refetch()} />}
       {data?.length === 0 && (
-        <Empty title="No Discord channel connected" action={manage ? <Button variant="primary" onClick={() => setEditing("new")}>Connect Discord</Button> : undefined}>
-          Create a webhook in the Discord channel where your team coordinates on-call, then paste its URL here. OncallKit posts each hand-over the moment it
-          happens, and reminds the next person before their shift.
+        <Empty title="No Discord channel connected" action={connect || undefined}>
+          Create a webhook in the channel where your team coordinates on-call, then paste its URL here.
         </Empty>
       )}
       {data && data.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <Rows label="Discord channels">
           {data.map((i) => (
-            <li key={i.id} className="grid gap-4 bg-surface p-5 md:grid-cols-[1.3fr_1fr_auto] md:items-center md:p-6">
-              <div>
-                <p className="text-2xl font-semibold tracking-[-0.02em]">{i.name}</p>
-                <p className="text-base">
-                  Discord · {teams.data?.find((t) => t.id === i.team_id)?.name ?? "Whole organization"} · {i.events.length} events
+            <li key={i.id} className="grid gap-x-6 gap-y-3 px-5 py-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] md:items-center md:px-6">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-medium wrap-anywhere">{i.name}</span>
+                  {!i.enabled && <Tag>Off</Tag>}
                 </p>
-                <p className="text-sm text-ink-soft">
-                  {i.webhook_hint}
-                  {!i.encrypted && " · stored unencrypted (set ENCRYPTION_KEY)"}
+                <p className="text-sm text-ink-soft wrap-anywhere">
+                  {teams.data?.find((t) => t.id === i.team_id)?.name ?? "Whole organization"} · {i.events.length} {i.events.length === 1 ? "event" : "events"} · {i.webhook_hint}
                 </p>
+                {!i.encrypted && <p className="text-sm text-warn">Stored unencrypted. Set ENCRYPTION_KEY.</p>}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-base">
-                {!i.enabled && <Tag>Disabled</Tag>}
-                {i.last_delivery_status === "succeeded" && <Tag tone="ok">Last delivery succeeded</Tag>}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-soft">
+                {i.last_delivery_status === "succeeded" && <Tag tone="ok">Delivered</Tag>}
                 {i.last_delivery_status === "failed" && <Tag tone="danger">Last delivery failed</Tag>}
-                {i.last_delivery_at && <span className="text-sm">{formatDateTime(i.last_delivery_at, browserTimezone())}</span>}
+                {i.last_delivery_at && <span className="tabular">{formatDateTime(i.last_delivery_at, browserTimezone())}</span>}
                 {!i.last_delivery_status && <span>No deliveries yet</span>}
               </div>
               {manage && (
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="primary" onClick={() => test.mutate(i)} disabled={test.isPending}>
+                <div className="flex gap-2">
+                  <Button onClick={() => test.mutate(i)} disabled={test.isPending}>
                     Send test
                   </Button>
-                  <Button size="sm" onClick={() => setEditing(i)}>
-                    Edit
-                  </Button>
-                  <Button size="sm" onClick={() => toggle.mutate(i)}>
-                    {i.enabled ? "Disable" : "Enable"}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setDeleting(i)}>
-                    Delete
-                  </Button>
+                  <MoreMenu
+                    label={`More actions for ${i.name}`}
+                    items={[
+                      { label: "Edit", icon: <Pencil />, onSelect: () => setEditing(i) },
+                      { label: i.enabled ? "Turn off" : "Turn on", icon: <Power />, onSelect: () => toggle.mutate(i) },
+                      { label: "Delete", icon: <Trash2 />, danger: true, onSelect: () => setDeleting(i) },
+                    ]}
+                  />
                 </div>
               )}
             </li>
           ))}
-        </ul>
+        </Rows>
       )}
-      {editing && <IntegrationDialog open onClose={() => setEditing(null)} existing={editing === "new" ? undefined : editing} />}
-      <ConfirmDialog open={!!deleting} title={`Delete ${deleting?.name}?`} confirmLabel="Delete integration" onClose={() => setDeleting(null)} onConfirm={() => deleting && remove.mutate(deleting)} busy={remove.isPending}>
+      <Dialog open={!!editing} onClose={() => setEditing(null)} title={existing ? `Edit ${existing.name}` : "Connect a Discord channel"} wide>
+        <IntegrationForm onClose={() => setEditing(null)} existing={existing} />
+      </Dialog>
+      <ConfirmDialog
+        open={!!deleting}
+        title={`Delete ${deleting?.name}?`}
+        confirmLabel="Delete integration"
+        onClose={() => setDeleting(null)}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+        busy={remove.isPending}
+      >
         Pending deliveries to this channel are dropped along with its delivery history.
       </ConfirmDialog>
-    </div>
+    </Page>
   );
 }

@@ -1,18 +1,30 @@
 import { useState, type ReactNode } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Bell, BookOpen, CalendarClock, History, LayoutGrid, LogOut, Menu, Moon, Plug, ScrollText, Settings, Sun, SunMoon, Users, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, Bell, BookOpen, CalendarClock, Ellipsis, LayoutGrid, LogOut, Moon, Plug, ScrollText, Settings, Sun, SunMoon, Users, UsersRound } from "lucide-react";
 import { api } from "@/lib/api";
 import { useCan, useMe } from "@/lib/queries";
 import type { Permission } from "@/lib/types";
-import { cx } from "@/components/ui";
+import { cx, Dialog, IconButton, Segmented, Select } from "@/components/ui";
+import { Avatar } from "@/components/person";
+import { Wordmark } from "./Logo";
 import { useTheme } from "./theme";
 
-const NAV: { to: string; label: string; icon: typeof LayoutGrid; permission?: Permission }[] = [
+interface NavItem {
+  to: string;
+  label: string;
+  short?: string;
+  icon: typeof LayoutGrid;
+  permission?: Permission;
+}
+
+const DAILY: NavItem[] = [
   { to: "/", label: "Overview", icon: LayoutGrid },
   { to: "/schedules", label: "Schedules", icon: CalendarClock },
-  { to: "/swaps", label: "Shift swaps", icon: ArrowLeftRight },
+  { to: "/swaps", label: "Shift swaps", short: "Swaps", icon: ArrowLeftRight },
   { to: "/teams", label: "Teams", icon: UsersRound },
+];
+const MANAGE: NavItem[] = [
   { to: "/users", label: "Users", icon: Users },
   { to: "/integrations", label: "Integrations", icon: Plug, permission: "view_integrations" },
   { to: "/notifications", label: "Notification history", icon: Bell, permission: "view_integrations" },
@@ -21,35 +33,36 @@ const NAV: { to: string; label: string; icon: typeof LayoutGrid; permission?: Pe
   { to: "/guide", label: "Setup guide", icon: BookOpen },
 ];
 
-export function Wordmark({ onSignal = false }: { onSignal?: boolean }) {
-  return (
-    <span className="inline-flex items-center gap-2.5 text-[19px] font-semibold tracking-[-0.02em]">
-      <span aria-hidden className={cx("inline-flex size-7 items-center justify-center", onSignal ? "bg-signal-ink" : "bg-signal")}>
-        <svg viewBox="0 0 32 32" className="size-7">
-          <path d="M9 23V9h4v10h10v4z" fill={onSignal ? "#f2c200" : "#141413"} />
-        </svg>
-      </span>
-      OncallKit
-    </span>
-  );
-}
-
-function ThemeToggle() {
-  const [theme, setTheme] = useTheme();
-  const next = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-  const Icon = theme === "system" ? SunMoon : theme === "light" ? Sun : Moon;
-  return (
-    <button type="button" onClick={() => setTheme(next)} className="flex w-full items-center gap-3 px-3 py-2 text-base hover:bg-surface-2" aria-label={`Theme: ${theme}. Switch to ${next}.`}>
-      <Icon className="size-4" aria-hidden /> {theme === "system" ? "System theme" : theme === "light" ? "Light theme" : "Dark theme"}
-    </button>
-  );
-}
-
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { data: me } = useMe();
+function NavList({ items, onNavigate, roomy }: { items: NavItem[]; onNavigate?: () => void; roomy?: boolean }) {
   const can = useCan();
+  return items
+    .filter((n) => !n.permission || can(n.permission))
+    .map((n) => (
+      <NavLink
+        key={n.to}
+        to={n.to}
+        end={n.to === "/"}
+        onClick={onNavigate}
+        className={({ isActive }) =>
+          cx(
+            "flex items-center gap-3 rounded-field px-3 font-medium transition-colors duration-150",
+            roomy ? "h-12" : "h-9 pointer-coarse:h-11",
+            isActive ? "bg-surface-3/70 text-ink [&_svg]:text-accent-text" : "text-ink-soft hover:bg-surface-3/40 hover:text-ink active:bg-surface-3/70",
+          )
+        }
+      >
+        <n.icon className="size-4.5 shrink-0" aria-hidden />
+        {n.label}
+      </NavLink>
+    ));
+}
+
+/** Who is signed in, which organization, how it looks, and the way out. */
+function Account({ onNavigate }: { onNavigate?: () => void }) {
+  const { data: me } = useMe();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [theme, setTheme] = useTheme();
 
   async function switchOrg(id: string) {
     await api.post(`/organizations/${id}/activate`);
@@ -65,83 +78,116 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   }
 
   return (
-    <div className="flex h-full flex-col gap-8 bg-surface px-4 py-6">
-      <div className="px-3">
-        <Wordmark />
-      </div>
-      <nav aria-label="Main" className="flex flex-col gap-0.5">
-        {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.to === "/"}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cx("flex items-center gap-3 px-3 py-2.5 text-base transition-colors", isActive ? "bg-signal font-semibold text-signal-ink" : "hover:bg-surface-2")
-            }
-          >
-            <n.icon className="size-[18px]" aria-hidden />
-            {n.label}
-          </NavLink>
-        ))}
-      </nav>
-      <div className="mt-auto flex flex-col gap-1">
-        {me && me.memberships.length > 1 && (
-          <label className="mb-3 flex flex-col gap-1 px-3 text-sm text-ink-soft">
-            Organization
-            <select
-              className="h-10 w-full bg-surface-2 px-2 text-base text-ink"
-              value={me.active_organization_id ?? ""}
-              onChange={(e) => switchOrg(e.target.value)}
-            >
-              {me.memberships.map((m) => (
-                <option key={m.organization_id} value={m.organization_id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <NavLink to="/profile" onClick={onNavigate} className={({ isActive }) => cx("flex items-center gap-3 px-3 py-2 text-base hover:bg-surface-2", isActive && "bg-surface-2 font-semibold")}>
-          <History className="size-4" aria-hidden />
-          <span className="truncate">{me?.user.display_name ?? "Profile"}</span>
-        </NavLink>
-        <ThemeToggle />
-        <button type="button" onClick={signOut} className="flex items-center gap-3 px-3 py-2 text-base hover:bg-surface-2">
-          <LogOut className="size-4" aria-hidden /> Sign out
-        </button>
+    <div className="flex flex-col gap-3">
+      {me && me.memberships.length > 1 && (
+        <label className="flex flex-col gap-1.5 text-sm text-ink-soft">
+          Organization
+          <Select value={me.active_organization_id ?? ""} onChange={(e) => switchOrg(e.target.value)}>
+            {me.memberships.map((m) => (
+              <option key={m.organization_id} value={m.organization_id}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+      )}
+      <Segmented
+        label="Theme"
+        value={theme}
+        onChange={setTheme}
+        options={[
+          { value: "system", label: "System theme", icon: <SunMoon aria-hidden /> },
+          { value: "light", label: "Light theme", icon: <Sun aria-hidden /> },
+          { value: "dark", label: "Dark theme", icon: <Moon aria-hidden /> },
+        ]}
+      />
+      <div className="flex items-center gap-1">
+        <Link to="/profile" onClick={onNavigate} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-field p-1.5 transition-colors duration-150 hover:bg-surface-3/40 active:bg-surface-3/70">
+          <Avatar id={me?.user.user_id} name={me?.user.display_name ?? "?"} />
+          <span className="min-w-0">
+            <span className="block truncate font-medium">{me?.user.display_name ?? "Profile"}</span>
+            <span className="block truncate text-sm text-ink-soft">{me?.user.email}</span>
+          </span>
+        </Link>
+        <IconButton label="Sign out" title="Sign out" onClick={signOut}>
+          <LogOut className="size-4" />
+        </IconButton>
       </div>
     </div>
   );
 }
 
-export function AppLayout({ children }: { children?: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function Sidebar() {
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[260px_1fr]">
-      <aside className="hidden lg:sticky lg:top-0 lg:block lg:h-dvh">
-        <Sidebar />
-      </aside>
-      <div className="flex items-center justify-between bg-surface px-4 py-3 lg:hidden">
+    <aside className="hidden border-r border-line lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:gap-6 lg:overflow-y-auto lg:px-4 lg:py-6">
+      <Link to="/" className="px-2">
         <Wordmark />
-        <button type="button" className="p-2 hover:bg-surface-2" onClick={() => setOpen(true)} aria-label="Open navigation">
-          <Menu className="size-6" />
-        </button>
+      </Link>
+      <nav aria-label="Main" className="flex flex-col gap-0.5">
+        <NavList items={DAILY} />
+        <span className="h-4" aria-hidden />
+        <NavList items={MANAGE} />
+      </nav>
+      <div className="mt-auto">
+        <Account />
       </div>
-      {open && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
-          <div className="absolute inset-y-0 left-0 w-[min(300px,85vw)] shadow-2xl" /* taste-skill-ignore: floating drawer */>
-            <button type="button" className="absolute right-3 top-5 z-10 p-2 hover:bg-surface-2" onClick={() => setOpen(false)} aria-label="Close navigation">
-              <X className="size-5" />
-            </button>
-            <Sidebar onNavigate={() => setOpen(false)} />
-          </div>
-        </div>
-      )}
-      <main id="main" className="min-w-0 px-4 py-8 md:px-10 md:py-12 xl:px-14">
+    </aside>
+  );
+}
+
+const tab = "press flex h-13 min-w-0 flex-col items-center justify-center gap-0.5 rounded-full text-[0.6875rem] font-medium leading-none";
+
+/** Phones and tablets: the daily places within reach of a thumb, the rest one level deeper. */
+function TabBar() {
+  const [more, setMore] = useState(false);
+  const { pathname } = useLocation();
+  const elsewhere = [...MANAGE.map((n) => n.to), "/profile"].some((p) => pathname.startsWith(p));
+  const close = () => setMore(false);
+  return (
+    <>
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] lg:hidden">
+        <nav aria-label="Main" className="glass pointer-events-auto grid w-full max-w-md grid-cols-5 gap-0.5 rounded-full p-1 shadow-float">
+          {DAILY.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === "/"} className={({ isActive }) => cx(tab, isActive ? "bg-accent-soft text-accent-text" : "text-ink-soft")}>
+              <n.icon className="size-5" aria-hidden />
+              {n.short ?? n.label}
+            </NavLink>
+          ))}
+          <button type="button" onClick={() => setMore(true)} aria-haspopup="dialog" aria-expanded={more} className={cx(tab, elsewhere ? "bg-accent-soft text-accent-text" : "text-ink-soft")}>
+            <Ellipsis className="size-5" aria-hidden />
+            More
+          </button>
+        </nav>
+      </div>
+      <Dialog open={more} onClose={close} title="More">
+        <nav aria-label="More" className="-mx-2 mb-5 grid gap-0.5 sm:grid-cols-2">
+          <NavList items={MANAGE} onNavigate={close} roomy />
+        </nav>
+        <Account onNavigate={close} />
+      </Dialog>
+    </>
+  );
+}
+
+export function AppLayout({ children }: { children?: ReactNode }) {
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+      <a href="#main" className="sr-only z-60 rounded-field bg-ink px-4 py-2 text-ground focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+        Skip to content
+      </a>
+      <Sidebar />
+      <div className="px-5 pt-[calc(1rem+env(safe-area-inset-top,0px))] md:px-8 lg:hidden">
+        <Link to="/" className="inline-block">
+          <Wordmark />
+        </Link>
+      </div>
+      <main
+        id="main"
+        className="mx-auto w-full min-w-0 max-w-6xl pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pt-6 md:px-8 lg:px-10 lg:py-10"
+      >
         {children ?? <Outlet />}
       </main>
+      <TabBar />
     </div>
   );
 }

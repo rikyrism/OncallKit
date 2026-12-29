@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import type { Member } from "@/lib/types";
-import { Select } from "@/components/ui";
+import { IconButton, Select } from "@/components/ui";
+import { Person } from "@/components/person";
 
 /** An ordered rotation: people take turns in this order, then start again from the top. */
 export function ParticipantList({
@@ -28,22 +29,24 @@ export function ParticipantList({
   return (
     <div className="flex flex-col gap-2">
       {value.length > 0 && (
-        <ol className="flex flex-col gap-1" aria-label="Rotation order">
+        <ol className="flex flex-col divide-y divide-line rounded-field border border-line" aria-label="Rotation order">
           {value.map((uid, i) => (
-            <li key={uid} className="flex items-center gap-3 bg-surface-2 py-1.5 pl-3 pr-1.5">
-              <span className="w-6 text-right text-sm tabular text-ink-soft" aria-hidden>
-                {i + 1}.
+            <li key={uid} className="flex items-center gap-2 py-1.5 pl-3 pr-1">
+              <span className="tabular w-5 text-sm text-ink-soft" aria-hidden>
+                {i + 1}
               </span>
-              <span className="flex-1 font-medium">{name(uid)}</span>
-              <button type="button" className="p-2 hover:bg-surface-3 disabled:opacity-30" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move ${name(uid)} earlier`}>
+              <span className="min-w-0 flex-1">
+                <Person id={uid} name={name(uid)} size="sm" />
+              </span>
+              <IconButton onClick={() => move(i, -1)} disabled={i === 0} label={`Move ${name(uid)} earlier`}>
                 <ArrowUp className="size-4" />
-              </button>
-              <button type="button" className="p-2 hover:bg-surface-3 disabled:opacity-30" onClick={() => move(i, 1)} disabled={i === value.length - 1} aria-label={`Move ${name(uid)} later`}>
+              </IconButton>
+              <IconButton onClick={() => move(i, 1)} disabled={i === value.length - 1} label={`Move ${name(uid)} later`}>
                 <ArrowDown className="size-4" />
-              </button>
-              <button type="button" className="p-2 hover:bg-surface-3" onClick={() => onChange(value.filter((v) => v !== uid))} aria-label={`Remove ${name(uid)}`}>
+              </IconButton>
+              <IconButton onClick={() => onChange(value.filter((v) => v !== uid))} label={`Remove ${name(uid)}`}>
                 <X className="size-4" />
-              </button>
+              </IconButton>
             </li>
           ))}
         </ol>

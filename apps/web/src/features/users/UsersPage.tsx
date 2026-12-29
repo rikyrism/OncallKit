@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import { keys, useCan, useMe, useMembers } from "@/lib/queries";
 import type { Invitation, Member, Role } from "@/lib/types";
-import { Button, ConfirmDialog, Dialog, ErrorNote, Field, Input, Loading, PageHeader, Panel, Person, Select, Tag, useToast } from "@/components/ui";
+import { Button, ConfirmDialog, cx, Dialog, DialogActions, ErrorNote, Field, FormError, Input, Page, PageHeader, Panel, Rows, RowsSkeleton, Select, Tag, useToast } from "@/components/ui";
+import { Person } from "@/components/person";
 import { formatDateTime, browserTimezone } from "@/lib/time";
 
 const ROLE_HELP: Record<Role, string> = {
@@ -19,7 +20,7 @@ function assignable(myRole: Role | null | undefined): Role[] {
   return [];
 }
 
-function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function InviteForm({ onClose }: { onClose: () => void }) {
   const { data: me } = useMe();
   const roles = assignable(me?.role);
   const [email, setEmail] = useState("");
@@ -35,14 +36,15 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
     },
   });
   return (
-    <Dialog open={open} onClose={onClose} title="Invite someone">
+    <>
       {link ? (
         <div className="flex flex-col gap-4">
-          <p className="text-lg">
-            Send this link to <strong>{email}</strong>. It works only for that Google account and expires in 7 days. It is shown once.
+          <p className="text-ink-soft">
+            Send this link to <strong className="font-medium text-ink wrap-anywhere">{email}</strong>. It works only for that Google account and expires in 7 days. It is shown once.
           </p>
           <Input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Invitation link" />
-          <div className="flex justify-end gap-2">
+          <DialogActions>
+            <Button onClick={onClose}>Done</Button>
             <Button
               variant="primary"
               onClick={async () => {
@@ -52,8 +54,7 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
             >
               Copy link
             </Button>
-            <Button onClick={onClose}>Done</Button>
-          </div>
+          </DialogActions>
         </div>
       ) : (
         <form
@@ -64,7 +65,7 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
           }}
         >
           <Field label="Email" htmlFor="inv-email" hint="The address they sign in to Google with.">
-            <Input id="inv-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input id="inv-email" type="email" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
           <Field label="Role" htmlFor="inv-role" hint={ROLE_HELP[role]}>
             <Select id="inv-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
@@ -75,16 +76,16 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
               ))}
             </Select>
           </Field>
-          {invite.error && <p role="alert" className="text-danger">{errorMessage(invite.error)}</p>}
-          <div className="flex justify-end gap-2">
+          {invite.error && <FormError>{errorMessage(invite.error)}</FormError>}
+          <DialogActions>
             <Button onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={invite.isPending}>
               Create invitation
             </Button>
-          </div>
+          </DialogActions>
         </form>
       )}
-    </Dialog>
+    </>
   );
 }
 
@@ -125,99 +126,95 @@ export function UsersPage() {
   const open = (invitations.data ?? []).filter((i) => !i.accepted_at && !i.revoked_at && new Date(i.expires_at) > new Date());
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
-      <PageHeader title="Users" lead="Everyone in this organization and what they can do." actions={can("manage_members") && <Button variant="primary" onClick={() => setInviting(true)}>Invite member</Button>} />
-      {members.isLoading && <Loading />}
+    <Page>
+      <PageHeader
+        title="Users"
+        lead="Everyone here, and what they can do."
+        actions={
+          can("manage_members") && (
+            <Button variant="primary" onClick={() => setInviting(true)}>
+              Invite member
+            </Button>
+          )
+        }
+      />
+      {members.isLoading && <RowsSkeleton />}
       {members.error && <ErrorNote error={members.error} />}
       {members.data && (
-        <div className="overflow-x-auto bg-surface">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Person</th>
-                <th>Role</th>
-                <th>Discord</th>
-                <th>Joined</th>
-                <th>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.data.map((m) => {
-                const editable = can("manage_members") && m.role !== "owner" && m.user_id !== me?.user.user_id && roles.includes(m.role as Role);
-                return (
-                  <tr key={m.user_id}>
-                    <td>
-                      <Person name={m.display_name} />
-                      <span className="mt-0.5 block pl-10 text-sm text-ink-soft">{m.email}</span>
-                    </td>
-                    <td>
-                      {editable ? (
-                        <Select aria-label={`Role for ${m.display_name}`} className="h-9 w-40" value={m.role} onChange={(e) => changeRole.mutate({ id: m.user_id, role: e.target.value as Role })}>
-                          {roles.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </Select>
-                      ) : (
-                        <Tag tone={m.role === "owner" ? "signal" : "neutral"}>{m.role}</Tag>
-                      )}
-                    </td>
-                    <td>
-                      <div className="flex items-center gap-2">
-                        <span className={m.discord_user_id ? "tabular" : "text-ink-soft"}>{m.discord_user_id ?? "Not set"}</span>
-                        {(can("manage_members") || m.user_id === me?.user.user_id) && (
-                          <Button size="sm" variant="ghost" aria-label={`Set Discord id for ${m.display_name}`} onClick={() => setEditingDiscord(m)}>
-                            {m.discord_user_id ? "Change" : "Set"}
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                    <td className="tabular">{formatDateTime(m.joined_at, browserTimezone())}</td>
-                    <td className="text-right">
-                      {editable && (
-                        <Button size="sm" variant="ghost" onClick={() => setRemoving({ id: m.user_id, name: m.display_name })}>
-                          Remove
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <Rows label="Members">
+          {members.data.map((m) => {
+            const editable = can("manage_members") && m.role !== "owner" && m.user_id !== me?.user.user_id && roles.includes(m.role as Role);
+            const discordEditable = can("manage_members") || m.user_id === me?.user.user_id;
+            return (
+              <li key={m.user_id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 px-5 py-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_9rem_5.5rem] md:px-6">
+                <div className={cx("min-w-0", !editable && "max-md:order-first")}>
+                  <Person id={m.user_id} name={m.display_name} detail={m.email} />
+                </div>
+                <div className="flex min-w-0 items-center gap-2 text-sm text-ink-soft max-md:order-last max-md:justify-end">
+                  <span className="tabular min-w-0 truncate max-md:hidden" title={`Joined ${formatDateTime(m.joined_at, browserTimezone())}`}>
+                    Discord: {m.discord_user_id ?? "not set"}
+                  </span>
+                  {discordEditable && (
+                    <Button size="sm" variant="ghost" className="px-2!" aria-label={`Set Discord id for ${m.display_name}`} onClick={() => setEditingDiscord(m)}>
+                      <span className="md:hidden">Discord id</span>
+                      <span className="max-md:hidden">{m.discord_user_id ? "Change" : "Set"}</span>
+                    </Button>
+                  )}
+                </div>
+                {editable ? (
+                  <Select aria-label={`Role for ${m.display_name}`} quiet className="max-md:order-2 max-md:ml-12 max-md:w-32!" value={m.role} onChange={(e) => changeRole.mutate({ id: m.user_id, role: e.target.value as Role })}>
+                    {roles.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <span className="max-md:order-2 max-md:pl-12">
+                    <Tag tone={m.role === "owner" ? "accent" : "neutral"}>{m.role}</Tag>
+                  </span>
+                )}
+                <span className="-mr-3 text-right max-md:order-1">
+                  {editable && (
+                    <Button size="sm" variant="ghost" onClick={() => setRemoving({ id: m.user_id, name: m.display_name })}>
+                      Remove
+                    </Button>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </Rows>
+      )}
+
+      {can("manage_members") && open.length > 0 && (
+        <Panel title="Open invitations">
+          <ul className="flex flex-col gap-3">
+            {open.map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block font-medium wrap-anywhere">{i.email}</span>
+                  <span className="block text-sm text-ink-soft">
+                    {i.role} · expires {formatDateTime(i.expires_at, browserTimezone())}
+                  </span>
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => revoke.mutate(i.id)}>
+                  Revoke
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
       )}
 
       <DiscordIdDialog member={editingDiscord} onClose={() => setEditingDiscord(null)} />
-
-      {can("manage_members") && (
-        <Panel title="Open invitations">
-          {open.length === 0 ? (
-            <p>No open invitations.</p>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {open.map((i) => (
-                <li key={i.id} className="flex flex-wrap items-center justify-between gap-3">
-                  <span>
-                    <strong className="font-semibold">{i.email}</strong> as {i.role} · expires {formatDateTime(i.expires_at, browserTimezone())}
-                  </span>
-                  <Button size="sm" variant="ghost" onClick={() => revoke.mutate(i.id)}>
-                    Revoke
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      )}
-      {inviting && <InviteDialog open={inviting} onClose={() => setInviting(false)} />}
+      <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite someone">
+        <InviteForm onClose={() => setInviting(false)} />
+      </Dialog>
       <ConfirmDialog open={!!removing} title={`Remove ${removing?.name}?`} confirmLabel="Remove member" onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)} busy={remove.isPending}>
         They lose access immediately and are taken out of every rotation from now on. Their past shifts stay in the history.
       </ConfirmDialog>
-    </div>
+    </Page>
   );
 }
 
@@ -257,17 +254,13 @@ function DiscordIdDialog({ member, onClose }: { member: Member | null; onClose: 
         >
           <Input id="member-discord" inputMode="numeric" pattern="[0-9]{5,25}" placeholder="123456789012345678" value={current} onChange={(e) => setValue(e.target.value)} />
         </Field>
-        {save.error && (
-          <p role="alert" className="text-danger">
-            {errorMessage(save.error)}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
+        {save.error && <FormError>{errorMessage(save.error)}</FormError>}
+        <DialogActions>
           <Button onClick={close}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={save.isPending}>
             Save
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Dialog>
   );

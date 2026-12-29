@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import { keys, useCan, useMemberNames, useMembers, useSchedules } from "@/lib/queries";
 import type { Team } from "@/lib/types";
-import { Button, ConfirmDialog, ErrorNote, Loading, PageHeader, Panel, Person, Select, useToast } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorNote, Page, PageHeader, Panel, RowsSkeleton, Select, useToast } from "@/components/ui";
+import { Person } from "@/components/person";
 import { formatDateTime } from "@/lib/time";
 import { TeamDialog } from "./TeamsPage";
 
@@ -38,7 +39,7 @@ export function TeamDetailPage() {
     },
   });
 
-  if (team.isLoading) return <Loading />;
+  if (team.isLoading) return <RowsSkeleton />;
   if (!team.data) return <ErrorNote error={team.error ?? new Error("Team not found")} />;
   const t = team.data;
   const teamSchedules = (schedules.data ?? []).filter((s) => s.team_id === id);
@@ -46,14 +47,19 @@ export function TeamDetailPage() {
   const manage = can("manage_teams");
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
+    <Page>
       <PageHeader
+        eyebrow={
+          <Link to="/teams" className="link">
+            Teams
+          </Link>
+        }
         title={t.name}
         lead={t.description || undefined}
         actions={
           manage && (
             <>
-              <Button onClick={() => setEdit(true)}>Rename</Button>
+              <Button onClick={() => setEdit(true)}>Edit</Button>
               <Button variant="ghost" onClick={() => setDel(true)}>
                 Delete
               </Button>
@@ -61,15 +67,15 @@ export function TeamDetailPage() {
           )
         }
       />
-      <div className="grid gap-6 md:gap-8 xl:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         <Panel title="People">
-          {t.member_ids.length === 0 && <p className="mb-4">Nobody is in this team yet.</p>}
-          <ul className="flex flex-col gap-2">
+          {t.member_ids.length === 0 && <p className="text-ink-soft">Nobody is in this team yet.</p>}
+          <ul className="flex flex-col gap-3">
             {t.member_ids.map((uid) => (
-              <li key={uid} className="flex items-center justify-between gap-4">
-                <Person name={name(uid)} />
+              <li key={uid} className="flex min-h-9 items-center justify-between gap-4">
+                <Person id={uid} name={name(uid)} />
                 {manage && (
-                  <Button size="sm" variant="ghost" onClick={() => setMembers.mutate(t.member_ids.filter((x) => x !== uid))}>
+                  <Button size="sm" variant="ghost" className="-mr-3" aria-label={`Remove ${name(uid)}`} onClick={() => setMembers.mutate(t.member_ids.filter((x) => x !== uid))}>
                     Remove
                   </Button>
                 )}
@@ -77,32 +83,29 @@ export function TeamDetailPage() {
             ))}
           </ul>
           {manage && outside.length > 0 && (
-            <label className="mt-5 flex flex-col gap-1.5 text-base font-medium">
-              Add a person
-              <Select value="" onChange={(e) => e.target.value && setMembers.mutate([...t.member_ids, e.target.value])}>
-                <option value="">Choose…</option>
-                {outside.map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {m.display_name}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <Select aria-label="Add a person" className="mt-5" value="" onChange={(e) => e.target.value && setMembers.mutate([...t.member_ids, e.target.value])}>
+              <option value="">Add a person…</option>
+              {outside.map((m) => (
+                <option key={m.user_id} value={m.user_id}>
+                  {m.display_name}
+                </option>
+              ))}
+            </Select>
           )}
         </Panel>
-        <Panel title="Schedules and upcoming shifts">
+        <Panel title="Schedules">
           {teamSchedules.length === 0 ? (
-            <p>No schedules belong to this team.</p>
+            <p className="text-ink-soft">No schedules belong to this team.</p>
           ) : (
-            <ul className="flex flex-col gap-5">
+            <ul className="flex flex-col gap-4">
               {teamSchedules.map((s) => (
                 <li key={s.id}>
-                  <Link to={`/schedules/${s.id}`} className="text-lg font-semibold underline-offset-4 hover:underline">
+                  <Link to={`/schedules/${s.id}`} className="link font-medium wrap-anywhere">
                     {s.name}
                   </Link>
-                  <p className="text-base">
-                    On call: <strong>{s.on_call.primary ? name(s.on_call.primary.user_id) : "nobody"}</strong>
-                    {s.on_call.next_rotation_at && ` · next hand-over ${formatDateTime(s.on_call.next_rotation_at, s.timezone)}`}
+                  <p className="text-sm text-ink-soft">
+                    On call: {s.on_call.primary ? name(s.on_call.primary.user_id) : "nobody"}
+                    {s.on_call.next_rotation_at && ` · next ${formatDateTime(s.on_call.next_rotation_at, s.timezone)}`}
                   </p>
                 </li>
               ))}
@@ -110,10 +113,10 @@ export function TeamDetailPage() {
           )}
         </Panel>
       </div>
-      {edit && <TeamDialog open={edit} onClose={() => setEdit(false)} team={t} />}
+      <TeamDialog open={edit} onClose={() => setEdit(false)} team={t} />
       <ConfirmDialog open={del} title={`Delete ${t.name}?`} confirmLabel="Delete team" onClose={() => setDel(false)} onConfirm={() => remove.mutate()} busy={remove.isPending}>
         Its schedules stay, without a team. Team-scoped Discord integrations are deleted.
       </ConfirmDialog>
-    </div>
+    </Page>
   );
 }

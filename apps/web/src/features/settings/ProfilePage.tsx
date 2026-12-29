@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
 import { keys, useMe } from "@/lib/queries";
 import type { SessionInfo } from "@/lib/types";
-import { Button, Field, Input, Loading, PageHeader, Panel, Tag, useToast } from "@/components/ui";
+import { Button, Field, Input, Loading, Page, PageHeader, Panel, Tag, useToast } from "@/components/ui";
 import { browserTimezone, formatDateTime, relative } from "@/lib/time";
 import { CalendarFeedsPanel } from "./CalendarFeeds";
 
@@ -31,11 +31,11 @@ export function ProfilePage() {
   if (!me || !values) return <Loading />;
   const tz = browserTimezone();
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
+    <Page>
       <PageHeader title="Your profile" lead={`Signed in as ${me.user.email}.`} />
       <Panel title="Details">
         <form
-          className="flex max-w-lg flex-col gap-4"
+          className="flex max-w-md flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate();
@@ -60,13 +60,13 @@ export function ProfilePage() {
       </Panel>
       <CalendarFeedsPanel />
       <Panel title="Sessions">
-        {sessions.isLoading && <Loading />}
+        {sessions.isLoading && <p className="h-11 text-ink-soft">Loading…</p>}
         <ul className="flex flex-col gap-4">
           {(sessions.data ?? []).map((s) => (
-            <li key={s.id} className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="font-medium">
-                  {s.user_agent ? s.user_agent.slice(0, 80) : "Unknown browser"} {s.current && <Tag tone="signal">This browser</Tag>}
+            <li key={s.id} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium wrap-anywhere">
+                  {s.user_agent ? s.user_agent.slice(0, 80) : "Unknown browser"} {s.current && <Tag tone="accent">This browser</Tag>}
                 </p>
                 <p className="text-sm text-ink-soft">
                   Signed in {formatDateTime(s.created_at, tz)} · last active {relative(s.last_seen_at)} · expires {formatDateTime(s.expires_at, tz)}
@@ -82,6 +82,6 @@ export function ProfilePage() {
           ))}
         </ul>
       </Panel>
-    </div>
+    </Page>
   );
 }

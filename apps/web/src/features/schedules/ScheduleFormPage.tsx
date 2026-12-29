@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { keys, useCan, useMe, useMemberNames, useMembers, useTeams } from "@/lib/queries";
 import type { Organization, ScheduleDetail, Shift } from "@/lib/types";
-import { Button, Checkbox, ErrorNote, Field, Input, Loading, PageHeader, Select, Textarea, useToast } from "@/components/ui";
+import { Button, Checkbox, ErrorNote, Field, Input, Loading, Page, PageHeader, Select, Textarea, useToast } from "@/components/ui";
+import { Avatar } from "@/components/person";
 import { allTimezones, browserTimezone, formatDateTime, toLocalInput, zoneLabel, durationText } from "@/lib/time";
 import { ParticipantList } from "./ParticipantList";
 import { Timeline } from "./Timeline";
@@ -33,7 +34,7 @@ export function RotationPreview({ values }: { values: ScheduleForm }) {
     enabled: !!key,
     placeholderData: (prev) => prev,
   });
-  if (!payload) return <p className="text-base">Fill in the start, the rotation and at least one person to see who will be on call.</p>;
+  if (!payload) return <p className="text-ink-soft">Fill in the start, the rotation and at least one person to see who will be on call.</p>;
   if (preview.error) return <ErrorNote error={preview.error} />;
   if (!preview.data) return <Loading label="Working out the shifts" />;
   const shifts = preview.data.shifts;
@@ -49,13 +50,16 @@ export function RotationPreview({ values }: { values: ScheduleForm }) {
         {primary.map((s) => {
           const sec = shifts.find((x) => x.layer === "secondary" && x.start <= s.start && x.end > s.start);
           return (
-            <li key={s.start} className="grid grid-cols-[1fr_auto] gap-x-4">
-              <span className="font-semibold">
+            <li key={s.start} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3">
+              <span className="row-span-2">
+                <Avatar id={s.user_id} name={name(s.user_id)} />
+              </span>
+              <span className="font-medium wrap-anywhere">
                 {name(s.user_id)}
-                {sec && <span className="font-normal"> with {name(sec.user_id)}</span>}
+                {sec && <span className="font-normal text-ink-soft"> with {name(sec.user_id)}</span>}
               </span>
               <span className="text-sm text-ink-soft">{durationText(s.start, s.end)}</span>
-              <span className="col-span-2 text-sm tabular">
+              <span className="tabular col-span-2 text-sm text-ink-soft">
                 {formatDateTime(s.start, values.timezone)} to {formatDateTime(s.end, values.timezone)} {zoneLabel(values.timezone, new Date(s.start))}
               </span>
             </li>
@@ -165,15 +169,15 @@ export function ScheduleFormPage() {
   const memberList = members.data ?? [];
 
   return (
-    <div>
+    <Page>
       <PageHeader
         title={editing ? `Edit ${existing.data?.name ?? "schedule"}` : "New schedule"}
-        lead="Choose when the rotation starts and how often it hands over. The preview shows exactly who will be on call."
+        lead="The preview shows exactly who will be on call."
       />
-      <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-8">
-          <section className="flex flex-col gap-5 bg-surface p-5 md:p-7">
-            <h2 className="text-xl font-semibold">Basics</h2>
+      <form onSubmit={form.handleSubmit((v) => save.mutate(v))} noValidate className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <section className="card flex flex-col gap-4 p-5 md:p-6">
+            <h2 className="text-lg font-semibold tracking-[-0.01em]">Basics</h2>
             <Field label="Name" htmlFor="name" error={errors.name?.message}>
               <Input id="name" placeholder="DevOps On-call" aria-invalid={!!errors.name} {...form.register("name")} />
             </Field>
@@ -192,9 +196,9 @@ export function ScheduleFormPage() {
             </Field>
           </section>
 
-          <section className="flex flex-col gap-5 bg-surface p-5 md:p-7">
-            <h2 className="text-xl font-semibold">When</h2>
-            {started && <p className="bg-surface-2 px-4 py-3 text-base">This schedule has started, so its start and timezone are fixed. Past shifts never change.</p>}
+          <section className="card flex flex-col gap-4 p-5 md:p-6">
+            <h2 className="text-lg font-semibold tracking-[-0.01em]">When</h2>
+            {started && <p className="rounded-field bg-surface-2 px-4 py-3 text-sm text-ink-soft">This schedule has started, so its start and timezone are fixed. Past shifts never change.</p>}
             <Field label="Timezone" htmlFor="tz" hint="Hand-over times are kept in this timezone, including across daylight-saving changes.">
               <Select id="tz" disabled={started} {...form.register("timezone")}>
                 {allTimezones().map((tz) => (
@@ -202,7 +206,7 @@ export function ScheduleFormPage() {
                 ))}
               </Select>
             </Field>
-            <div className="grid gap-5 md:grid-cols-2">
+            <div className="grid items-start gap-4 sm:grid-cols-2">
               <Field label="Starts" htmlFor="start" error={errors.start_local?.message} hint="The first hand-over happens here.">
                 <Input id="start" type="datetime-local" disabled={started} aria-invalid={!!errors.start_local} {...form.register("start_local")} />
               </Field>
@@ -213,11 +217,11 @@ export function ScheduleFormPage() {
             <Checkbox label="Open-ended" hint="Keep rotating until you set an end." {...form.register("open_ended")} />
           </section>
 
-          <section className="flex flex-col gap-5 bg-surface p-5 md:p-7">
-            <h2 className="text-xl font-semibold">Rotation</h2>
-            <div className="grid grid-cols-[8rem_1fr] gap-3">
+          <section className="card flex flex-col gap-4 p-5 md:p-6">
+            <h2 className="text-lg font-semibold tracking-[-0.01em]">Rotation</h2>
+            <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-3">
               <Field label="Every" htmlFor="interval" error={errors.interval?.message}>
-                <Input id="interval" type="number" min={1} aria-invalid={!!errors.interval} {...form.register("interval")} />
+                <Input id="interval" type="number" inputMode="numeric" min={1} aria-invalid={!!errors.interval} {...form.register("interval")} />
               </Field>
               <Field label="Unit" htmlFor="unit">
                 <Select id="unit" {...form.register("unit")}>
@@ -234,31 +238,31 @@ export function ScheduleFormPage() {
               <Controller control={form.control} name="secondary" render={({ field }) => <ParticipantList id="secondary" value={field.value} onChange={field.onChange} members={memberList} />} />
             </Field>
             {editing && started && rotationChanged && (
-              <div className="bg-signal-soft p-4" role="note">
-                <p className="font-semibold">This changes who is on call from now on.</p>
-                <p className="mt-1 text-base">Past shifts stay as they were. Pending Discord reminders are recalculated.</p>
-                <fieldset className="mt-3 flex flex-col gap-2 text-base">
+              <div className="rounded-field bg-warn-soft p-4" role="note">
+                <p className="font-medium">This changes who is on call from now on.</p>
+                <p className="mt-1 text-sm">Past shifts stay as they were. Pending Discord reminders are recalculated.</p>
+                <fieldset className="mt-3 flex flex-col gap-2">
                   <legend className="sr-only">When should the new rotation take over?</legend>
-                  <label className="flex items-center gap-2">
-                    <input type="radio" checked={applyFrom === "next_rotation"} onChange={() => setApplyFrom("next_rotation")} /> At the next hand-over (the current shift finishes as planned)
+                  <label className="flex items-start gap-2.5 pointer-coarse:py-1.5">
+                    <input type="radio" className="mt-1 size-4 shrink-0 accent-accent" checked={applyFrom === "next_rotation"} onChange={() => setApplyFrom("next_rotation")} /> At the next hand-over (the current shift finishes as planned)
                   </label>
-                  <label className="flex items-center gap-2">
-                    <input type="radio" checked={applyFrom === "now"} onChange={() => setApplyFrom("now")} /> Immediately
+                  <label className="flex items-start gap-2.5 pointer-coarse:py-1.5">
+                    <input type="radio" className="mt-1 size-4 shrink-0 accent-accent" checked={applyFrom === "now"} onChange={() => setApplyFrom("now")} /> Immediately
                   </label>
                 </fieldset>
               </div>
             )}
           </section>
 
-          <section className="flex flex-col gap-4 bg-surface p-5 md:p-7">
-            <h2 className="text-xl font-semibold">Notifications</h2>
+          <section className="card flex flex-col gap-4 p-5 md:p-6">
+            <h2 className="text-lg font-semibold tracking-[-0.01em]">Notifications</h2>
             <Checkbox label="Announce each hand-over" hint="Sent to the Discord channels subscribed to hand-overs." {...form.register("notify_on_boundary")} />
             <Controller
               control={form.control}
               name="reminder_offsets_minutes"
               render={({ field }) => (
                 <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-1 text-base font-medium">Remind the next person</legend>
+                  <legend className="mb-1.5 font-medium">Remind the next person</legend>
                   {REMINDER_PRESETS.map((p) => (
                     <Checkbox
                       key={p.minutes}
@@ -281,13 +285,13 @@ export function ScheduleFormPage() {
           </div>
         </div>
 
-        <aside className="xl:sticky xl:top-8 xl:self-start">
-          <section className="bg-surface p-5 md:p-7" aria-live="polite">
-            <h2 className="mb-5 text-xl font-semibold">Preview</h2>
+        <aside className="min-w-0 lg:sticky lg:top-10 lg:self-start">
+          <section className="card overflow-hidden p-5 md:p-6" aria-live="polite">
+            <h2 className="mb-4 text-lg font-semibold tracking-[-0.01em]">Preview</h2>
             <RotationPreview values={values} />
           </section>
         </aside>
       </form>
-    </div>
+    </Page>
   );
 }

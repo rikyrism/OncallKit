@@ -7,21 +7,28 @@ import type { Shift, SwapRequest, SwapStatus } from "@/lib/types";
 import {
   Button,
   Dialog,
+  DialogActions,
   Empty,
   ErrorNote,
   Field,
+  FormError,
   Loading,
+  Page,
   PageHeader,
   Panel,
+  RowsSkeleton,
+  Segmented,
   Select,
   Tag,
   Textarea,
   useToast,
+  type Tone,
 } from "@/components/ui";
+import { Avatar } from "@/components/person";
 import { formatDateTime, zoneLabel } from "@/lib/time";
 
-const STATUS: Record<SwapStatus, { text: string; tone: "neutral" | "signal" | "ok" | "danger" }> = {
-  pending: { text: "Waiting for an answer", tone: "signal" },
+const STATUS: Record<SwapStatus, { text: string; tone: Tone }> = {
+  pending: { text: "Waiting for an answer", tone: "warn" },
   accepted: { text: "Accepted", tone: "ok" },
   declined: { text: "Declined", tone: "danger" },
   canceled: { text: "Canceled", tone: "neutral" },
@@ -120,9 +127,9 @@ export function RequestSwapDialog({
   };
   const colleagues = (members.data ?? []).filter((m) => m.user_id !== myId);
   return (
-    <Dialog open={open} onClose={close} title="Ask for a swap" wide>
+    <Dialog open={open} onClose={close} title="Ask for a swap">
       <form
-        className="flex flex-col gap-5"
+        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (chosen && target) create.mutate();
@@ -154,7 +161,7 @@ export function RequestSwapDialog({
         {scheduleId && shifts.isLoading && <Loading label="Finding your shifts" />}
         {shifts.error && <ErrorNote error={shifts.error} />}
         {scheduleId && shifts.data && myShifts.length === 0 && (
-          <p className="text-lg">You have no shifts on this schedule in the next 90 days.</p>
+          <p className="text-ink-soft">You have no shifts on this schedule in the next 90 days.</p>
         )}
         {myShifts.length > 0 && (
           <>
@@ -230,16 +237,14 @@ export function RequestSwapDialog({
           </>
         )}
         {create.error && (
-          <p role="alert" className="text-danger">
-            {errorMessage(create.error)}
-          </p>
+          <FormError>{errorMessage(create.error)}</FormError>
         )}
-        <div className="flex justify-end gap-2">
+        <DialogActions>
           <Button onClick={close}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={!chosen || !target || create.isPending}>
             Send request
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Dialog>
   );
@@ -249,29 +254,31 @@ function SwapItem({ swap, actions }: { swap: SwapRequest; actions?: ReactNode })
   const name = useMemberNames();
   const status = STATUS[swap.status];
   return (
-    <li className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-lg font-semibold">
-          {name(swap.requester_id)} asks {name(swap.target_user_id)} to cover
-        </p>
-        <p className="text-base">
-          <Link to={`/schedules/${swap.schedule_id}`} className="underline-offset-4 hover:underline">
-            {swap.schedule_name}
-          </Link>
-          , {swap.layer}: {windowText(swap.start_at, swap.end_at, swap.timezone)}
-        </p>
-        {swap.return_start_at && swap.return_end_at && (
-          <p className="text-base">
-            In exchange {name(swap.requester_id)} takes{" "}
-            {windowText(swap.return_start_at, swap.return_end_at, swap.timezone)}
+    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+      <div className="flex min-w-0 gap-3">
+        <Avatar id={swap.requester_id} name={name(swap.requester_id)} />
+        <div className="min-w-0">
+          <p className="font-medium wrap-anywhere">
+            {name(swap.requester_id)} asks {name(swap.target_user_id)} to cover
           </p>
-        )}
-        {swap.reason && <p className="text-base text-ink-soft">“{swap.reason}”</p>}
-        <div className="mt-1">
-          <Tag tone={status.tone}>{status.text}</Tag>
+          <p className="tabular text-sm text-ink-soft wrap-anywhere">
+            <Link to={`/schedules/${swap.schedule_id}`} className="link">
+              {swap.schedule_name}
+            </Link>
+            , {swap.layer}: {windowText(swap.start_at, swap.end_at, swap.timezone)}
+          </p>
+          {swap.return_start_at && swap.return_end_at && (
+            <p className="tabular text-sm text-ink-soft">
+              In exchange {name(swap.requester_id)} takes {windowText(swap.return_start_at, swap.return_end_at, swap.timezone)}
+            </p>
+          )}
+          {swap.reason && <p className="mt-1 wrap-anywhere">“{swap.reason}”</p>}
+          <div className="mt-2">
+            <Tag tone={status.tone}>{status.text}</Tag>
+          </div>
         </div>
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 gap-2 max-sm:pl-12">{actions}</div>}
     </li>
   );
 }
@@ -324,10 +331,10 @@ export function SwapsPage() {
     );
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8">
+    <Page>
       <PageHeader
         title="Shift swaps"
-        lead="Ask a colleague to cover one of your shifts. When they accept, the schedule changes by itself and Discord is told."
+        lead="Ask a colleague to cover a shift. When they accept, the schedule changes by itself."
         actions={
           <Button variant="primary" onClick={() => setRequestOpen(true)}>
             Ask for a swap
@@ -335,17 +342,18 @@ export function SwapsPage() {
         }
       />
       {can("manage_schedules") && (
-        <label className="flex items-center gap-2 text-base">
-          <input
-            type="checkbox"
-            checked={everyone}
-            onChange={(e) => setEveryone(e.target.checked)}
-            className="size-4 accent-signal"
-          />
-          Show everyone's requests
-        </label>
+        <Segmented
+          label="Whose requests"
+          className="w-full sm:w-64"
+          value={everyone ? "all" : "mine"}
+          onChange={(v) => setEveryone(v === "all")}
+          options={[
+            { value: "mine", label: "Mine" },
+            { value: "all", label: "Everyone's" },
+          ]}
+        />
       )}
-      {loading && <Loading />}
+      {loading && <RowsSkeleton rows={3} />}
       {error && <ErrorNote error={error} />}
       {!loading && !error && list.length === 0 && (
         <Empty title="No swap requests">
@@ -355,7 +363,7 @@ export function SwapsPage() {
       )}
       {incoming.length > 0 && (
         <Panel title="Waiting for you">
-          <ul className="flex flex-col gap-6">
+          <ul className="divide-y divide-line">
             {incoming.map((s) => (
               <SwapItem
                 key={s.id}
@@ -386,7 +394,7 @@ export function SwapsPage() {
       )}
       {outgoing.length > 0 && (
         <Panel title={everyone ? "Open requests" : "Your requests"}>
-          <ul className="flex flex-col gap-6">
+          <ul className="divide-y divide-line">
             {outgoing.map((s) => (
               <SwapItem key={s.id} swap={s} actions={cancelButton(s)} />
             ))}
@@ -395,7 +403,7 @@ export function SwapsPage() {
       )}
       {history.length > 0 && (
         <Panel title="Earlier">
-          <ul className="flex flex-col gap-6">
+          <ul className="divide-y divide-line">
             {history.map((s) => (
               <SwapItem key={s.id} swap={s} />
             ))}
@@ -403,6 +411,6 @@ export function SwapsPage() {
         </Panel>
       )}
       <RequestSwapDialog open={requestOpen} onClose={() => setRequestOpen(false)} />
-    </div>
+    </Page>
   );
 }

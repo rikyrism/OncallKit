@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 export type Theme = "system" | "light" | "dark";
 const KEY = "oncallkit.theme";
+const listeners = new Set<() => void>();
 
 function read(): Theme {
   try {
@@ -12,20 +13,27 @@ function read(): Theme {
   }
 }
 
-export function applyTheme(theme: Theme = read()) {
-  if (theme === "system") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", theme);
+let current: Theme = read();
+
+/** The first application happens in public/theme.js, before anything is painted. */
+export function setTheme(theme: Theme) {
+  current = theme;
+  try {
+    localStorage.setItem(KEY, theme);
+  } catch {
+    // Storage unavailable (private mode): the choice lasts for this page only.
+  }
+  (window as unknown as { applyTheme?: (t: Theme) => void }).applyTheme?.(theme);
+  listeners.forEach((l) => l());
 }
 
 export function useTheme(): [Theme, (t: Theme) => void] {
-  const [theme, setTheme] = useState<Theme>(read);
-  useEffect(() => {
-    applyTheme(theme);
-    try {
-      localStorage.setItem(KEY, theme);
-    } catch {
-      // Storage unavailable (private mode): the choice lasts for this page only.
-    }
-  }, [theme]);
+  const theme = useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => current,
+  );
   return [theme, setTheme];
 }

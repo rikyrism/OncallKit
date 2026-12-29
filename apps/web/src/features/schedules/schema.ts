@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 export const REMINDER_PRESETS = [
   { minutes: 10080, label: "1 week before" },

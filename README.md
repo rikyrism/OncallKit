@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/rikyrism/OncallKit/actions/workflows/ci.yml"><img src="https://github.com/rikyrism/OncallKit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-f2c200" alt="Apache-2.0 License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2456f5" alt="Apache-2.0 License"></a>
   <img src="https://img.shields.io/badge/backend-Rust%20%C2%B7%20Axum-111111" alt="Rust and Axum">
   <img src="https://img.shields.io/badge/frontend-React%20%C2%B7%20TypeScript-111111" alt="React and TypeScript">
   <img src="https://img.shields.io/badge/database-PostgreSQL-111111" alt="PostgreSQL">
@@ -24,6 +24,13 @@
   <a href="#deploy">Deploy</a> ·
   <a href="#api">API</a> ·
   <a href="#how-it-works">How it works</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
+    <img src="docs/assets/overview-light.png" alt="The overview: who is on call now, how long their shift still runs, and the next hand-overs" width="900">
+  </picture>
 </p>
 
 ---
@@ -60,7 +67,20 @@ Put your engineers in order, choose how often the pager moves, and OncallKit wor
 **Built to be hosted**
 - Docker Compose for everything, health and readiness probes, Prometheus metrics, JSON logs, strict CSP.
 - Webhook URLs encrypted at rest (AES-256-GCM), never returned by the API and never logged.
-- Light and dark themes, usable on desktop, tablet and phone.
+
+**Calm on every screen**
+- One question per screen, answered first: who is on call. A ring shows how much of the shift is left.
+- The same app on phone, tablet and desktop: a tab bar and swipeable sheets on small screens, a sidebar and dialogs on large ones. Can be added to the home screen.
+- Light and dark themes that follow the system, or your choice.
+- Uses each platform's own font and loads nothing from third parties.
+- Respects reduced motion, reduced transparency and increased contrast.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/phone-dark.png">
+    <img src="docs/assets/phone-light.png" alt="On a phone: the overview, a schedule and the form for an override" width="820">
+  </picture>
+</p>
 
 ## Quick start
 
@@ -195,7 +215,7 @@ crates/api/            Rust backend (Axum, Tokio, SQLx)
   src/integrations/    Discord settings and the webhook client (SSRF-safe)
   tests/               API and notification tests against PostgreSQL and a mock Discord
 migrations/            PostgreSQL migrations (embedded in the binary)
-apps/web/              React + TypeScript + Vite + Tailwind
+apps/web/              React + TypeScript + Vite + Tailwind + Base UI
   src/features/        dashboard, schedules, teams, users, integrations, notifications, audit, settings
 deploy/docker/         Dockerfiles and the nginx config template
 deploy/helm/oncallkit/ Helm chart

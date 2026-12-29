@@ -1,14 +1,15 @@
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { useCan, useMemberNames, useSchedules, useTeams } from "@/lib/queries";
-import { Empty, ErrorNote, LinkButton, Loading, PageHeader, Select, Tag } from "@/components/ui";
+import { Empty, ErrorNote, LinkButton, Page, PageHeader, RowLink, Rows, RowsSkeleton, Select, Tag, type Tone } from "@/components/ui";
+import { Person } from "@/components/person";
 import { formatDateTime, zoneLabel } from "@/lib/time";
 import type { Schedule } from "@/lib/types";
 
-export const STATE_LABEL: Record<Schedule["state"], { text: string; tone: "neutral" | "signal" | "ok" | "danger" }> = {
+export const STATE_LABEL: Record<Schedule["state"], { text: string; tone: Tone }> = {
   active: { text: "Active", tone: "ok" },
   not_started: { text: "Starts later", tone: "neutral" },
   ended: { text: "Ended", tone: "neutral" },
-  paused: { text: "Notifications paused", tone: "neutral" },
+  paused: { text: "Notifications paused", tone: "warn" },
   archived: { text: "Archived", tone: "neutral" },
 };
 
@@ -30,74 +31,72 @@ export function SchedulesPage() {
   const teamName = (id: string | null) => teams?.find((t) => t.id === id)?.name;
 
   return (
-    <div>
+    <Page>
       <PageHeader
         title="Schedules"
-        lead="Each schedule rotates its people automatically. Who is on call is worked out from the schedule itself, so it is right even after a restart."
-        actions={can("manage_schedules") && <LinkButton to="/schedules/new" variant="primary">Create schedule</LinkButton>}
+        lead="Who is on call, worked out from the rotation itself."
+        actions={
+          can("manage_schedules") && (
+            <LinkButton to="/schedules/new" variant="primary">
+              Create schedule
+            </LinkButton>
+          )
+        }
       />
-      {(teams?.length ?? 0) > 0 && (
-        <div className="mb-6 max-w-xs">
-          <label className="flex flex-col gap-1.5 text-base font-medium">
-            Team
-            <Select value={team} onChange={(e) => setParams(e.target.value ? { team: e.target.value } : {})}>
-              <option value="">All teams</option>
-              {teams!.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
+      {/* Shown while teams load too, so the list below never moves when they arrive. */}
+      {(!teams || teams.length > 0) && (
+        <Select quiet disabled={!teams} aria-label="Team" className="sm:max-w-56" value={team} onChange={(e) => setParams(e.target.value ? { team: e.target.value } : {})}>
+          <option value="">All teams</option>
+          {teams?.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </Select>
       )}
-      {isLoading && <Loading />}
+      {isLoading && <RowsSkeleton />}
       {error && <ErrorNote error={error} retry={() => refetch()} />}
       {data && list.length === 0 && (
-        <Empty title={team ? "No schedules for this team" : "No schedules yet"} action={can("manage_schedules") ? <LinkButton to="/schedules/new" variant="primary">Create schedule</LinkButton> : undefined}>
+        <Empty
+          title={team ? "No schedules for this team" : "No schedules yet"}
+          action={
+            can("manage_schedules") ? (
+              <LinkButton to="/schedules/new" variant="primary">
+                Create schedule
+              </LinkButton>
+            ) : undefined
+          }
+        >
           {can("manage_schedules") ? "Create a schedule to start rotating on-call duty." : "Ask an administrator or scheduler to create one."}
         </Empty>
       )}
       {list.length > 0 && (
-        <div className="overflow-x-auto bg-surface">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Schedule</th>
-                <th>On call now</th>
-                <th>Rotation</th>
-                <th>Next hand-over</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <Link to={`/schedules/${s.id}`} className="text-lg font-semibold underline-offset-4 hover:underline">
-                      {s.name}
-                    </Link>
-                    <span className="block text-sm text-ink-soft">
-                      {teamName(s.team_id) ?? "No team"} · {s.timezone}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="block font-semibold">{s.on_call.primary ? name(s.on_call.primary.user_id) : "Nobody"}</span>
-                    {s.on_call.secondary && <span className="block text-sm">Secondary: {name(s.on_call.secondary.user_id)}</span>}
-                  </td>
-                  <td>{rotationText(s)}</td>
-                  <td className="tabular">
-                    {s.on_call.next_rotation_at ? `${formatDateTime(s.on_call.next_rotation_at, s.timezone)} ${zoneLabel(s.timezone)}` : "—"}
-                  </td>
-                  <td>
-                    <Tag tone={STATE_LABEL[s.state].tone}>{STATE_LABEL[s.state].text}</Tag>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Rows>
+          {list.map((s) => (
+            <li key={s.id}>
+              <RowLink to={`/schedules/${s.id}`} className="grid gap-x-6 gap-y-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1fr)] md:items-center">
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-medium wrap-anywhere">{s.name}</span>
+                    {s.state !== "active" && <Tag tone={STATE_LABEL[s.state].tone}>{STATE_LABEL[s.state].text}</Tag>}
+                  </span>
+                  <span className="block text-sm text-ink-soft">
+                    {teamName(s.team_id) ?? "No team"} · {rotationText(s)}
+                  </span>
+                </span>
+                <Person
+                  id={s.on_call.primary?.user_id}
+                  name={s.on_call.primary ? name(s.on_call.primary.user_id) : "Nobody"}
+                  detail={s.on_call.secondary ? `Backup: ${name(s.on_call.secondary.user_id)}` : undefined}
+                />
+                <span className="tabular text-sm text-ink-soft">
+                  {s.on_call.next_rotation_at ? `Next: ${formatDateTime(s.on_call.next_rotation_at, s.timezone)} ${zoneLabel(s.timezone)}` : "No further hand-over"}
+                </span>
+              </RowLink>
+            </li>
+          ))}
+        </Rows>
       )}
-    </div>
+    </Page>
   );
 }
