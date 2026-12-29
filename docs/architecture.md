@@ -34,7 +34,7 @@ apps/web/               React + TypeScript + Vite + Tailwind
 - Rotation configuration is a list of **versions**, each with an `effective_from`, an interval and unit, and ordered primary and secondary participant lists. A version applies until the next one begins. Every version counts shifts from the schedule's start, so the order continues predictably after an edit.
 - Shift *n* starts at `start + n × interval`. For `hours` this is absolute time. For `days` and `weeks` it is calendar arithmetic in the schedule's timezone, so a 09:00 hand-over stays at 09:00 through daylight-saving changes (the shift that spans the change is 23 or 25 hours long). A wall-clock time that does not exist (inside a DST gap) resolves to the first valid minute after the gap; an ambiguous one resolves to its earlier occurrence.
 - The participant for shift *n* is `participants[n mod len]`.
-- **Overrides** replace the rotation assignee for their window, clipped to the schedule's active range. Where overrides overlap, the most recently created wins.
+- **Overrides** replace the rotation assignee for their window, clipped to the schedule's active range; one that lies entirely outside it is refused. Where overrides overlap, the most recently created wins.
 - All intervals are half-open: a shift includes its start and excludes its end.
 
 Because nothing is stored per shift, there is no job that "moves" the on-call person. Restarts, missed timers and clock skew between workers cannot make the answer wrong.
@@ -42,7 +42,7 @@ Because nothing is stored per shift, there is no job that "moves" the on-call pe
 ### Edits and history
 
 - Before a schedule starts, editing the rotation replaces its configuration.
-- After it starts, editing the rotation inserts a new version effective **now** or at the **next hand-over** (the editor chooses). Earlier versions are untouched, so past assignments never change. Versions scheduled after the new one are replaced.
+- After it starts, editing the rotation inserts a new version effective **now** or at the **next hand-over** (the editor chooses). Earlier versions are untouched, so past assignments never change. Versions scheduled after the new one are replaced. In the last shift of a schedule that ends, there is no next hand-over, so the change takes effect only if the schedule is extended.
 - The start and timezone are frozen once a schedule has started.
 - Removing a member from the organization starts a new version without them (now), edits not-yet-started versions in place, and cancels their future overrides. It is refused while they are the only person in the primary rotation of a running schedule, so coverage never ends silently.
 - Cancelling an override that has already begun keeps the part that happened: it applies until the moment it was cancelled.

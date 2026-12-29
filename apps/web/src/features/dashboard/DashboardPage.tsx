@@ -35,16 +35,11 @@ function OnCallNow({ schedules }: { schedules: Overview["schedules"] }) {
                     </p>
                     <p className={cx("mt-0.5 line-clamp-2 font-semibold wrap-anywhere", single ? "text-display pb-[0.08em]" : "text-2xl leading-tight tracking-[-0.02em]")}>{name(p.user_id)}</p>
                     <p className="mt-1.5 text-sm text-ink-soft">
-                      {s.on_call.next_rotation_at ? (
-                        <>
-                          Hands over{" "}
-                          <time dateTime={s.on_call.next_rotation_at}>
-                            {formatDay(s.on_call.next_rotation_at, s.timezone)}, {formatTime(s.on_call.next_rotation_at, s.timezone)} {zoneLabel(s.timezone)}
-                          </time>
-                        </>
-                      ) : (
-                        "Last shift of this schedule"
-                      )}
+                      {/* The end of this very shift, which an override can bring forward: the same moment the ring counts down to. */}
+                      Until{" "}
+                      <time dateTime={p.end}>
+                        {formatDay(p.end, s.timezone)}, {formatTime(p.end, s.timezone)} {zoneLabel(s.timezone, new Date(p.end))}
+                      </time>
                       {sec && <span className="block">Backup: {name(sec.user_id)}</span>}
                     </p>
                   </div>
@@ -80,7 +75,7 @@ function Upcoming({ items }: { items: Overview["upcoming"] }) {
               <time dateTime={u.at} title={relative(u.at)} className="shrink-0 text-right">
                 <span className="block">{formatDay(u.at, u.timezone)}</span>
                 <span className="block text-sm text-ink-soft">
-                  {formatTime(u.at, u.timezone)} {zoneLabel(u.timezone)}
+                  {formatTime(u.at, u.timezone)} {zoneLabel(u.timezone, new Date(u.at))}
                 </span>
               </time>
             </li>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { keys, useCan, useMe, useMembers } from "@/lib/queries";
 import type { Invitation, Member, Role } from "@/lib/types";
 import { Button, ConfirmDialog, cx, Dialog, DialogActions, ErrorNote, Field, FormError, Input, Page, PageHeader, Panel, Rows, RowsSkeleton, Select, Tag, useToast } from "@/components/ui";
@@ -48,8 +49,8 @@ function InviteForm({ onClose }: { onClose: () => void }) {
             <Button
               variant="primary"
               onClick={async () => {
-                await navigator.clipboard.writeText(link).catch(() => {});
-                toast("Link copied");
+                if (await copyText(link)) toast("Link copied");
+                else toast("Your browser did not allow copying. Select the link and copy it yourself.", "danger");
               }}
             >
               Copy link
@@ -119,7 +120,11 @@ export function UsersPage() {
   });
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete(`/invitations/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["invitations"] }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["invitations"] });
+      toast("Invitation revoked");
+    },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
 
   const [editingDiscord, setEditingDiscord] = useState<Member | null>(null);
@@ -198,7 +203,7 @@ export function UsersPage() {
                     {i.role} · expires {formatDateTime(i.expires_at, browserTimezone())}
                   </span>
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => revoke.mutate(i.id)}>
+                <Button size="sm" variant="ghost" disabled={revoke.isPending} aria-label={`Revoke the invitation for ${i.email}`} onClick={() => revoke.mutate(i.id)}>
                   Revoke
                 </Button>
               </li>

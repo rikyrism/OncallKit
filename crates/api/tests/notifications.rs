@@ -314,3 +314,28 @@ async fn admins_cannot_change_the_discord_id_of_people_in_other_organizations(po
         app.request(axum::http::Method::PUT, &format!("/api/v1/members/{owner_id}/discord"), Some(&owner), Some(json!({ "discord_user_id": "@riky" }))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn planned_messages_follow_a_schedule_to_its_new_team(pool: PgPool) {
+    let server = mock_discord().await;
+    let app = app_for(pool.clone(), &server);
+    let (owner, schedule_id, _) = setup(&app, &["rotation_changed"]).await;
+    let mut teams = Vec::new();
+    for name in ["Old", "New"] {
+        let (status, team) = app.post("/api/v1/teams", &owner, json!({ "name": name })).await;
+        assert_eq!(status, StatusCode::CREATED, "{team}");
+        teams.push(team["id"].as_str().unwrap().to_string());
+    }
+    for team in &teams {
+        let (status, body) = app.patch(&format!("/api/v1/schedules/{schedule_id}"), &owner, json!({ "team_id": team })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let planned: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT DISTINCT team_id::text FROM notification_events WHERE schedule_id = $1::uuid AND status = 'pending' AND event_type IN ('rotation_changed', 'rotation_approaching')",
+    )
+    .bind(&schedule_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(planned, vec![Some(teams[1].clone())], "every planned message goes to the new team's channels");
+}

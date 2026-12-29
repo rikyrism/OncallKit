@@ -3,9 +3,10 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { App } from "@/app/App";
+import { copyText } from "@/lib/clipboard";
 import { AppLayout } from "@/app/Layout";
 import { LoginPage } from "@/features/auth/LoginPage";
-import { RotationPreview } from "@/features/schedules/ScheduleFormPage";
+import { RotationPreview, ScheduleFormPage } from "@/features/schedules/ScheduleFormPage";
 import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
 import { NotificationsPage } from "@/features/notifications/NotificationsPage";
 import { SubscribeDialog } from "@/features/settings/CalendarFeeds";
@@ -296,5 +297,63 @@ describe("setup guide", () => {
     expect(screen.getByRole("heading", { name: "Create the rotation" })).toBeInTheDocument();
     // With no running schedule, the message is labelled as an example.
     expect(screen.getByText(/An example of the hand-over message/)).toBeInTheDocument();
+  });
+});
+
+describe("editing a schedule", () => {
+  const version = (id: string, effective_from: string, primary: string[]) => ({ id, effective_from, interval: 7, unit: "days", primary, secondary: [] });
+  const setup = (saveResponse: { status: number; body: unknown }) => {
+    const running = version("v1", "2020-01-01T02:00:00Z", ["u1", "u2"]);
+    const planned = version("v2", "2099-01-01T02:00:00Z", ["u2"]);
+    const schedule = {
+      id: "s1", name: "DevOps", description: "", team_id: null, status: "active", state: "active", timezone: "Asia/Jakarta",
+      start_at: "2020-01-01T02:00:00Z", end_at: null, start_local: "2020-01-01T09:00", end_local: null, reminder_offsets_minutes: [], notify_on_boundary: true,
+      rotation: running, versions: [running, planned], overrides: [], on_call: { at: "", primary: null, secondary: null, next_rotation_at: "2099-01-01T02:00:00Z" },
+    };
+    const person = (user_id: string, display_name: string) => ({ user_id, email: `${user_id}@a`, display_name, avatar_url: null, role: "member", joined_at: "", team_ids: [] });
+    const calls = mockApi((url, init) => {
+      if (url === "/me") return { status: 200, body: meFixture("admin", ADMIN) };
+      if (url === "/members") return { status: 200, body: [person("u1", "Riky"), person("u2", "Andi")] };
+      if (url === "/schedules/s1") return init?.method === "PATCH" ? saveResponse : { status: 200, body: schedule };
+      if (url === "/schedules/preview") return { status: 200, body: { start_at: "", end_at: null, shifts: [] } };
+      return { status: 200, body: [] };
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/schedules/:id/edit" element={<ScheduleFormPage />} />
+        <Route path="/schedules/:id" element={<p>Schedule page</p>} />
+      </Routes>,
+      { route: "/schedules/s1/edit" },
+    );
+    return calls;
+  };
+
+  it("starts from a rotation change that is already planned, so saving cannot undo it", async () => {
+    const calls = setup({ status: 200, body: { id: "s1" } });
+    expect(await screen.findByText(/already planned and takes over/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove Riky" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(await screen.findByText("Schedule page")).toBeInTheDocument();
+    expect(JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init?.body))).not.toHaveProperty("rotation");
+  });
+
+  it("shows server errors that belong to no visible field, and Cancel always leads somewhere", async () => {
+    setup({ status: 422, body: { error: { code: "validation_failed", message: "team not found", field: "team_id" } } });
+    await userEvent.click(await screen.findByRole("button", { name: "Save schedule" }));
+    expect(await screen.findByText(/team not found/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Schedule page")).toBeInTheDocument();
+  });
+});
+
+describe("copying links", () => {
+  it("falls back on plain HTTP and never claims a copy that did not happen", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    const exec = vi.fn(() => true);
+    document.execCommand = exec;
+    expect(await copyText("https://example.test/x")).toBe(true);
+    exec.mockReturnValue(false);
+    expect(await copyText("https://example.test/x")).toBe(false);
+    expect(document.querySelector("textarea")).toBeNull();
   });
 });

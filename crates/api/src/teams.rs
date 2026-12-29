@@ -76,6 +76,13 @@ fn validate_name(name: &str) -> AppResult<&str> {
     Ok(name)
 }
 
+fn duplicate_name(err: sqlx::Error) -> AppError {
+    match AppError::from(err) {
+        AppError::Conflict(_) => AppError::validation("name", "a team with this name already exists"),
+        other => other,
+    }
+}
+
 async fn set_members(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid, team_id: Uuid, member_ids: &[Uuid]) -> AppResult<()> {
     ensure_members(tx, org, member_ids).await?;
     sqlx::query("DELETE FROM team_memberships WHERE team_id = $1 AND NOT (user_id = ANY($2))").bind(team_id).bind(member_ids).execute(&mut **tx).await?;
@@ -97,10 +104,7 @@ pub async fn create(State(state): State<AppState>, ctx: OrgContext, Json(body): 
         .bind(body.description.as_deref().unwrap_or("").trim())
         .fetch_one(&mut *tx)
         .await
-        .map_err(|e| match AppError::from(e) {
-            AppError::Conflict(_) => AppError::validation("name", "a team with this name already exists"),
-            other => other,
-        })?;
+        .map_err(duplicate_name)?;
     if let Some(members) = &body.member_ids {
         set_members(&mut tx, ctx.organization_id, id, members).await?;
     }
@@ -127,7 +131,8 @@ pub async fn update(State(state): State<AppState>, ctx: OrgContext, Path(id): Pa
         .bind(name)
         .bind(body.description.as_deref().map(str::trim))
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(duplicate_name)?;
     if let Some(members) = &body.member_ids {
         set_members(&mut tx, ctx.organization_id, id, members).await?;
     }

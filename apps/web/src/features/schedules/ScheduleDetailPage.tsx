@@ -3,12 +3,12 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Bell, BellOff, CalendarPlus, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 import { api, errorMessage, query } from "@/lib/api";
-import { keys, useCan, useMemberNames, useMembers, useTeams } from "@/lib/queries";
+import { keys, refreshSchedules, useCan, useMemberNames, useMembers, useTeams } from "@/lib/queries";
 import type { OnCallNow, Override, ScheduleDetail, Shift, Transition } from "@/lib/types";
 import { Button, ConfirmDialog, Dialog, DialogActions, ErrorNote, Field, FormError, IconButton, Input, Loading, MoreMenu, Page, PageHeader, Panel, Segmented, Select, Tag, cx, useToast } from "@/components/ui";
 import { Avatar, initials, Person, usePersonTone } from "@/components/person";
 import { ShiftRing } from "@/components/ShiftRing";
-import { browserTimezone, formatDateTime, formatDay, formatLong, formatTime, localDateKey, toLocalInput, zoneLabel } from "@/lib/time";
+import { browserTimezone, formatDateTime, formatDay, formatLong, formatTime, localDateKey, localToUtc, toLocalInput, zoneLabel } from "@/lib/time";
 import { Timeline } from "./Timeline";
 import { STATE_LABEL, rotationText } from "./SchedulesPage";
 import { SubscribeDialog } from "@/features/settings/CalendarFeeds";
@@ -30,7 +30,7 @@ function OnCallField({ s, displayTz }: { s: ScheduleDetail; displayTz: string })
             <p className="flex items-center gap-2 text-sm text-ink-soft">On call now {p.source.kind === "override" && <Tag tone="accent">Override</Tag>}</p>
             <p className="mt-0.5 line-clamp-2 pb-[0.08em] text-display font-semibold wrap-anywhere">{name(p.user_id)}</p>
             <p className="tabular mt-1.5 text-sm text-ink-soft">
-              {formatDateTime(p.start, displayTz)} to {formatDateTime(p.end, displayTz)} {zoneLabel(displayTz)}
+              {formatDateTime(p.start, displayTz)} to {formatDateTime(p.end, displayTz)} {zoneLabel(displayTz, new Date(p.end))}
               {sec && <span className="block">Backup: {name(sec.user_id)}</span>}
             </p>
           </div>
@@ -46,7 +46,7 @@ function WhoIsOnCallAt({ s, displayTz }: { s: ScheduleDetail; displayTz: string 
   const [local, setLocal] = useState(() => toLocalInput(new Date(Date.now() + 7 * 86_400_000), s.timezone));
   const at = useMemo(() => localToUtc(local, s.timezone), [local, s.timezone]);
   const q = useQuery({
-    queryKey: ["on-call-at", s.id, at],
+    queryKey: [...keys.schedule(s.id), "on-call-at", at],
     queryFn: () => api.get<OnCallNow>(`/schedules/${s.id}/on-call-now${query({ at })}`),
     enabled: !!at,
     placeholderData: (p) => p,
@@ -70,27 +70,10 @@ function WhoIsOnCallAt({ s, displayTz }: { s: ScheduleDetail; displayTz: string 
         })}
       </dl>
       <p className="tabular mt-4 min-h-[1.45em] text-sm text-ink-soft">
-        {q.data?.primary && `Shift ${formatDateTime(q.data.primary.start, displayTz)} to ${formatDateTime(q.data.primary.end, displayTz)} ${zoneLabel(displayTz)}`}
+        {q.data?.primary && `Shift ${formatDateTime(q.data.primary.start, displayTz)} to ${formatDateTime(q.data.primary.end, displayTz)} ${zoneLabel(displayTz, new Date(q.data.primary.end))}`}
       </p>
     </Panel>
   );
-}
-
-/** Convert a wall-clock time in `tz` to a UTC ISO string (DST gaps resolve forward, like the server). */
-export function localToUtc(local: string, tz: string): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
-  if (!m) return null;
-  const [, y, mo, d, h, mi] = m.map(Number) as [number, number, number, number, number, number];
-  let guess = Date.UTC(y, mo - 1, d, h, mi);
-  for (let i = 0; i < 3; i++) {
-    const shown = toLocalInput(new Date(guess), tz);
-    const sm = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(shown)!.map(Number);
-    const shownMs = Date.UTC(sm[1]!, sm[2]! - 1, sm[3]!, sm[4]!, sm[5]!);
-    const diff = Date.UTC(y, mo - 1, d, h, mi) - shownMs;
-    if (diff === 0) break;
-    guess += diff;
-  }
-  return new Date(guess).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }) {
@@ -105,7 +88,7 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const from = new Date(Date.UTC(y, m - 1, 1) - 2 * 86_400_000).toISOString();
   const to = new Date(Date.UTC(y, m, 1) + 2 * 86_400_000).toISOString();
-  const shifts = useQuery({ queryKey: ["assignments", s.id, from, to], queryFn: () => api.get<Shift[]>(`/schedules/${s.id}/assignments${query({ from, to })}`) });
+  const shifts = useQuery({ queryKey: [...keys.schedule(s.id), "assignments", from, to], queryFn: () => api.get<Shift[]>(`/schedules/${s.id}/assignments${query({ from, to })}`) });
   const tone = usePersonTone();
   const today = localDateKey(new Date(), displayTz);
 
@@ -119,6 +102,10 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
         if (!list.includes(sh)) list.push(sh);
         map.set(key, list);
       }
+      // The hourly steps can jump over a last day the shift only just reaches.
+      const lastKey = localDateKey(new Date(new Date(sh.end).getTime() - 1), displayTz);
+      const last = map.get(lastKey) ?? [];
+      if (!last.includes(sh)) map.set(lastKey, [...last, sh]);
     }
     return map;
   }, [shifts.data, displayTz]);
@@ -158,7 +145,7 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
             <div key={key} className="min-w-0 rounded-lg bg-surface-2/60 p-1 md:p-1.5">
               <div className={cx("tabular mb-1 inline-flex size-5 items-center justify-center rounded-full text-xs md:size-6", key === today ? "bg-accent font-semibold text-accent-ink" : "text-ink-soft")}>{i + 1}</div>
               <div className="flex flex-col gap-0.5">
-                {list.slice(0, 2).map((sh) => {
+                {list.slice(0, list.length > 3 ? 2 : 3).map((sh) => {
                   const startsToday = localDateKey(sh.start, displayTz) === key;
                   const who = name(sh.user_id);
                   return (
@@ -177,6 +164,15 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
                     </span>
                   );
                 })}
+                {list.length > 3 && (
+                  <span
+                    className="px-1 text-center text-[0.6875rem] leading-tight text-ink-soft md:px-1.5 md:text-left"
+                    title={list.slice(2).map((sh) => `${formatTime(sh.start, displayTz)} ${name(sh.user_id)}`).join("\n")}
+                  >
+                    +{list.length - 2}
+                    <span className="max-md:sr-only"> more</span>
+                  </span>
+                )}
               </div>
             </div>
           );
@@ -188,7 +184,7 @@ function CalendarView({ s, displayTz }: { s: ScheduleDetail; displayTz: string }
 
 function UpcomingList({ s, displayTz }: { s: ScheduleDetail; displayTz: string }) {
   const name = useMemberNames();
-  const q = useQuery({ queryKey: ["upcoming", s.id], queryFn: () => api.get<Transition[]>(`/schedules/${s.id}/upcoming${query({ limit: 30 })}`) });
+  const q = useQuery({ queryKey: [...keys.schedule(s.id), "upcoming"], queryFn: () => api.get<Transition[]>(`/schedules/${s.id}/upcoming${query({ limit: 30 })}`) });
   if (q.isLoading) return <Loading />;
   if (!q.data?.length) return <p className="text-ink-soft">No hand-overs in the next six months.</p>;
   return (
@@ -225,8 +221,7 @@ function OverrideForm({ s, onClose }: { s: ScheduleDetail; onClose: () => void }
   const save = useMutation({
     mutationFn: () => api.post(`/schedules/${s.id}/overrides`, form),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: keys.schedule(s.id) });
-      await qc.invalidateQueries({ queryKey: keys.overview });
+      await refreshSchedules(qc);
       toast("Override added");
       onClose();
     },
@@ -289,7 +284,7 @@ function OverridesPanel({ s, displayTz }: { s: ScheduleDetail; displayTz: string
   const cancelMut = useMutation({
     mutationFn: (o: Override) => api.delete(`/schedules/${s.id}/overrides/${o.id}`),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: keys.schedule(s.id) });
+      await refreshSchedules(qc);
       toast("Override canceled");
       setCancel(null);
     },
@@ -352,7 +347,7 @@ export function ScheduleDetailPage() {
     return { from, to: new Date(from.getTime() + 16 * 86_400_000) };
   }, []);
   const shifts = useQuery({
-    queryKey: ["assignments", id, range.from.toISOString()],
+    queryKey: [...keys.schedule(id), "assignments", range.from.toISOString()],
     queryFn: () => api.get<Shift[]>(`/schedules/${id}/assignments${query({ from: range.from.toISOString(), to: range.to.toISOString() })}`),
     enabled: view === "timeline",
   });
@@ -360,17 +355,19 @@ export function ScheduleDetailPage() {
   const setStatus = useMutation({
     mutationFn: (status: "active" | "paused") => api.patch(`/schedules/${id}`, { status }),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: keys.schedule(id) });
+      await refreshSchedules(qc);
       toast("Schedule updated");
     },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
   const archive = useMutation({
     mutationFn: () => api.delete(`/schedules/${id}`),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: keys.schedules });
       toast("Schedule archived");
       navigate("/schedules");
+      await refreshSchedules(qc);
     },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
 
   if (q.isLoading) return <DetailSkeleton />;

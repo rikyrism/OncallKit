@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import type { CalendarFeed, CreatedCalendarFeed } from "@/lib/types";
 import { Button, buttonClass, ConfirmDialog, Dialog, DialogActions, FormError, Input, Panel, useToast } from "@/components/ui";
 import { browserTimezone, formatDateTime, relative } from "@/lib/time";
@@ -73,8 +74,8 @@ export function SubscribeDialog({
             <Button
               variant="primary"
               onClick={async () => {
-                await navigator.clipboard.writeText(created.url).catch(() => {});
-                toast("Link copied");
+                if (await copyText(created.url)) toast("Link copied");
+                else toast("Your browser did not allow copying. Select the link and copy it yourself.", "danger");
               }}
             >
               Copy link

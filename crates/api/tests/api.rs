@@ -98,8 +98,8 @@ fn weekly_schedule(primary: &[&str]) -> serde_json::Value {
     json!({
         "name": "DevOps On-call",
         "timezone": "Asia/Jakarta",
-        "start_local": "2026-11-03T09:00",
-        "end_local": "2027-02-03T09:00",
+        "start_local": "2099-11-03T09:00",
+        "end_local": "2100-02-03T09:00",
         "rotation": { "interval": 7, "unit": "days", "primary": primary, "secondary": [] },
     })
 }
@@ -121,30 +121,30 @@ async fn schedule_crud_and_rotation(pool: PgPool) {
 
     let (status, preview) = app.post("/api/v1/schedules/preview", &owner, body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
-    assert_eq!(preview["start_at"], "2026-11-03T02:00:00Z");
+    assert_eq!(preview["start_at"], "2099-11-03T02:00:00Z");
     let users: Vec<&str> = preview["shifts"].as_array().unwrap().iter().take(4).map(|s| s["user_id"].as_str().unwrap()).collect();
     assert_eq!(users, vec![riky.as_str(), andi.as_str(), budi.as_str(), riky.as_str()]);
 
     let (status, created) = app.post("/api/v1/schedules", &owner, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let id = created["id"].as_str().unwrap();
-    assert_eq!(created["start_local"], "2026-11-03T09:00");
+    assert_eq!(created["start_local"], "2099-11-03T09:00");
 
-    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2026-11-10T02:00:00Z"), &owner).await;
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2099-11-10T02:00:00Z"), &owner).await;
     assert_eq!(oc["primary"]["user_id"], andi.as_str());
-    assert_eq!(oc["next_rotation_at"], "2026-11-17T02:00:00Z");
-    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2026-11-10T01:59:59Z"), &owner).await;
+    assert_eq!(oc["next_rotation_at"], "2099-11-17T02:00:00Z");
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2099-11-10T01:59:59Z"), &owner).await;
     assert_eq!(oc["primary"]["user_id"], riky.as_str());
-    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2027-02-03T02:00:00Z"), &owner).await;
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2100-02-03T02:00:00Z"), &owner).await;
     assert!(oc["primary"].is_null(), "schedule has ended");
 
-    let (status, shifts) = app.get(&format!("/api/v1/schedules/{id}/assignments?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z"), &owner).await;
+    let (status, shifts) = app.get(&format!("/api/v1/schedules/{id}/assignments?from=2099-11-01T00:00:00Z&to=2099-12-01T00:00:00Z"), &owner).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shifts.as_array().unwrap().len(), 4);
 
     // Validation errors.
     let mut bad = body.clone();
-    bad["end_local"] = json!("2026-11-01T09:00");
+    bad["end_local"] = json!("2099-11-01T09:00");
     let (status, err) = app.post("/api/v1/schedules", &owner, bad).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(err["error"]["field"], "end_local");
@@ -158,16 +158,16 @@ async fn schedule_crud_and_rotation(pool: PgPool) {
         .post(
             &format!("/api/v1/schedules/{id}/overrides"),
             &owner,
-            json!({ "layer": "primary", "user_id": budi, "start_local": "2026-11-11T00:00", "end_local": "2026-11-12T00:00", "reason": "Leave" }),
+            json!({ "layer": "primary", "user_id": budi, "start_local": "2099-11-11T00:00", "end_local": "2099-11-12T00:00", "reason": "Leave" }),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{o}");
-    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2026-11-11T05:00:00Z"), &owner).await;
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2099-11-11T05:00:00Z"), &owner).await;
     assert_eq!(oc["primary"]["user_id"], budi.as_str());
     assert_eq!(oc["primary"]["source"]["kind"], "override");
     let (status, _) = app.delete(&format!("/api/v1/schedules/{id}/overrides/{}", o["id"].as_str().unwrap()), &owner).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2026-11-11T05:00:00Z"), &owner).await;
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at=2099-11-11T05:00:00Z"), &owner).await;
     assert_eq!(oc["primary"]["user_id"], andi.as_str());
 
     // Members can read but not change schedules; schedulers can.
@@ -329,4 +329,127 @@ async fn role_management_rules(pool: PgPool) {
     assert_eq!(app.get("/api/v1/audit-logs", &people[1].0).await.0, StatusCode::FORBIDDEN);
     let (_, log) = app.get("/api/v1/audit-logs?action=member.", &owner).await;
     assert!(log["items"].as_array().unwrap().iter().any(|e| e["action"] == "member.role_changed"));
+}
+
+fn jakarta(t: chrono::DateTime<Utc>) -> String {
+    let tz: chrono_tz::Tz = "Asia/Jakarta".parse().unwrap();
+    t.with_timezone(&tz).format("%Y-%m-%dT%H:%M").to_string()
+}
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn moving_the_start_earlier_then_editing_keeps_history(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = app.login("riky@acme.test").await;
+    let people = app.org_with_members(&owner, &[("andi@acme.test", "member")]).await;
+    let (riky, andi) = (app.user_id(&owner).await, people[0].1.clone());
+    let now = Utc::now();
+    let (status, created) = app
+        .post(
+            "/api/v1/schedules",
+            &owner,
+            json!({ "name": "Weekly", "timezone": "Asia/Jakarta", "start_local": jakarta(now + Duration::days(2)), "rotation": { "interval": 7, "unit": "days", "primary": [riky] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+    // It turns out the rotation began two days ago.
+    let (status, moved) = app.patch(&format!("/api/v1/schedules/{id}"), &owner, json!({ "start_local": jakarta(now - Duration::days(2)) })).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let (status, edited) = app
+        .patch(&format!("/api/v1/schedules/{id}"), &owner, json!({ "rotation": { "interval": 7, "unit": "days", "primary": [andi] }, "apply_from": "now" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["on_call"]["primary"]["user_id"], andi.as_str());
+    let yesterday = (now - Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let (_, oc) = app.get(&format!("/api/v1/schedules/{id}/on-call-now?at={yesterday}"), &owner).await;
+    assert_eq!(oc["primary"]["user_id"], riky.as_str(), "an edit must not change who was on call yesterday");
+}
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn an_edit_for_the_next_handover_never_cuts_the_last_shift(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = app.login("riky@acme.test").await;
+    let people = app.org_with_members(&owner, &[("andi@acme.test", "member")]).await;
+    let (riky, andi) = (app.user_id(&owner).await, people[0].1.clone());
+    let now = Utc::now();
+    let (_, created) = app
+        .post(
+            "/api/v1/schedules",
+            &owner,
+            json!({ "name": "Ending", "timezone": "Asia/Jakarta", "start_local": jakarta(now - Duration::days(1)), "end_local": jakarta(now + Duration::days(3)),
+                    "rotation": { "interval": 7, "unit": "days", "primary": [riky] } }),
+        )
+        .await;
+    let id = created["id"].as_str().unwrap();
+    let rotation = json!({ "interval": 7, "unit": "days", "primary": [andi] });
+    let (status, edited) = app.patch(&format!("/api/v1/schedules/{id}"), &owner, json!({ "rotation": rotation, "apply_from": "next_rotation" })).await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["on_call"]["primary"]["user_id"], riky.as_str(), "the current shift finishes as planned");
+
+    // Extended in the same request: the hand-over is the one the longer schedule has.
+    let (status, edited) =
+        app.patch(&format!("/api/v1/schedules/{id}"), &owner, json!({ "rotation": rotation, "apply_from": "next_rotation", "end_local": null })).await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["on_call"]["primary"]["user_id"], riky.as_str());
+}
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn overrides_outside_the_schedule_are_refused(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = app.login("riky@acme.test").await;
+    let people = app.org_with_members(&owner, &[("andi@acme.test", "member")]).await;
+    let (riky, andi) = (app.user_id(&owner).await, people[0].1.clone());
+    let now = Utc::now();
+    let (_, created) = app
+        .post(
+            "/api/v1/schedules",
+            &owner,
+            json!({ "name": "Short", "timezone": "Asia/Jakarta", "start_local": jakarta(now + Duration::days(5)), "end_local": jakarta(now + Duration::days(10)),
+                    "rotation": { "interval": 1, "unit": "days", "primary": [riky] } }),
+        )
+        .await;
+    let url = format!("/api/v1/schedules/{}/overrides", created["id"].as_str().unwrap());
+    for (from, to, field) in [(1, 2, "end_local"), (11, 12, "start_local")] {
+        let (status, body) = app
+            .post(
+                &url,
+                &owner,
+                json!({ "layer": "primary", "user_id": andi, "start_local": jakarta(now + Duration::days(from)), "end_local": jakarta(now + Duration::days(to)) }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"]["field"], field);
+    }
+}
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn joining_and_leaving_organizations_keeps_every_session_usable(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let acme = app.login("riky@acme.test").await;
+    app.post("/api/v1/organizations", &acme, json!({ "name": "Acme" })).await;
+    let globex = app.login("hank@globex.test").await;
+    app.post("/api/v1/organizations", &globex, json!({ "name": "Globex" })).await;
+
+    // Andi is signed in on two devices and accepts on one of them.
+    let (laptop, phone) = (app.login("andi@acme.test").await, app.login("andi@acme.test").await);
+    let andi = app.user_id(&laptop).await;
+    let mut orgs = Vec::new();
+    for owner in [&acme, &globex] {
+        let (status, _) = app.post("/api/v1/invitations", owner, json!({ "email": "andi@acme.test", "role": "member" })).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (_, open) = app.get("/api/v1/me/invitations", &laptop).await;
+        let (status, joined) = app.post("/api/v1/invitations/accept", &laptop, json!({ "id": open[0]["id"] })).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        orgs.push(joined["organization_id"].clone());
+    }
+    let (_, me) = app.get("/api/v1/me", &phone).await;
+    assert_eq!(me["active_organization_id"], orgs[0], "the other device no longer waits for an invitation");
+    let (_, me) = app.get("/api/v1/me", &laptop).await;
+    assert_eq!(me["active_organization_id"], orgs[1]);
+
+    // Removed from the organization open on the laptop: it falls back to the remaining one.
+    let (status, body) = app.delete(&format!("/api/v1/members/{andi}"), &globex).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, me) = app.get("/api/v1/me", &laptop).await;
+    assert_eq!(me["active_organization_id"], orgs[0]);
 }

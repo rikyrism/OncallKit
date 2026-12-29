@@ -84,7 +84,10 @@ export function NotificationsPage() {
       </div>
       {q.isLoading && <RowsSkeleton rows={6} />}
       {q.error && <ErrorNote error={q.error} retry={() => q.refetch()} />}
-      {q.data?.items.length === 0 && (
+      {q.data?.items.length === 0 && (status !== "all" || integration || offset > 0) && (
+        <Empty title="Nothing matches">No delivery fits these filters.</Empty>
+      )}
+      {q.data?.items.length === 0 && status === "all" && !integration && offset === 0 && (
         <Empty title="Nothing sent yet">
           Deliveries appear here once a schedule hands over or a reminder is due. Use{" "}
           <Link to="/integrations" className="link font-medium text-accent-text">
@@ -121,7 +124,7 @@ export function NotificationsPage() {
                 </div>
                 <div className="flex gap-1 max-md:-ml-3 md:-mr-3 md:justify-end">
                   {d.status === "failed" && can("manage_integrations") && (
-                    <Button size="sm" className="max-md:order-last" onClick={() => retry.mutate(d.id)}>
+                    <Button size="sm" className="max-md:order-last" disabled={retry.isPending} onClick={() => retry.mutate(d.id)}>
                       Retry
                     </Button>
                   )}

@@ -1,4 +1,4 @@
-import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { useQuery, type QueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api, setCsrfToken } from "./api";
 import type { Integration, Me, Member, NotificationHealth, Overview, Permission, Schedule, SwapRequest, Team } from "./types";
@@ -14,6 +14,11 @@ export const keys = {
   health: ["notification-health"] as const,
   swaps: ["swap-requests"] as const,
 };
+
+/** After anything that can change who is on call: refetch every view of every schedule. */
+export async function refreshSchedules(qc: QueryClient) {
+  await Promise.all([qc.invalidateQueries({ queryKey: keys.schedules }), qc.invalidateQueries({ queryKey: keys.overview })]);
+}
 
 export function useMe(options?: Partial<UseQueryOptions<Me | null>>) {
   return useQuery<Me | null>({

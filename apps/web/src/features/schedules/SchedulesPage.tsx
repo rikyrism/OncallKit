@@ -90,7 +90,7 @@ export function SchedulesPage() {
                   detail={s.on_call.secondary ? `Backup: ${name(s.on_call.secondary.user_id)}` : undefined}
                 />
                 <span className="tabular text-sm text-ink-soft">
-                  {s.on_call.next_rotation_at ? `Next: ${formatDateTime(s.on_call.next_rotation_at, s.timezone)} ${zoneLabel(s.timezone)}` : "No further hand-over"}
+                  {s.on_call.next_rotation_at ? `Next rotation: ${formatDateTime(s.on_call.next_rotation_at, s.timezone)} ${zoneLabel(s.timezone, new Date(s.on_call.next_rotation_at))}` : "No further rotation"}
                 </span>
               </RowLink>
             </li>

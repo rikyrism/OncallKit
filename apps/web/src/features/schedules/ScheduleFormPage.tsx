@@ -4,7 +4,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import { keys, useCan, useMe, useMemberNames, useMembers, useTeams } from "@/lib/queries";
+import { keys, refreshSchedules, useCan, useMe, useMemberNames, useMembers, useTeams } from "@/lib/queries";
 import type { Organization, ScheduleDetail, Shift } from "@/lib/types";
 import { Button, Checkbox, ErrorNote, Field, Input, Loading, Page, PageHeader, Select, Textarea, useToast } from "@/components/ui";
 import { Avatar } from "@/components/person";
@@ -22,8 +22,16 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
+/** The form field that can show a server error, or null when it needs a message of its own. */
+function shownField(err: Error): keyof ScheduleForm | null {
+  if (!(err instanceof ApiError) || !err.field) return null;
+  if (err.field === "rotation.interval") return "interval";
+  if (err.field.startsWith("rotation.") || err.field === "participants") return "primary";
+  return (["name", "start_local", "end_local"] as const).find((f) => f === err.field) ?? null;
+}
+
 /** Live preview of the rotation, computed by the same server-side engine that runs in production. */
-export function RotationPreview({ values }: { values: ScheduleForm }) {
+export function RotationPreview({ values, since }: { values: ScheduleForm; since?: string }) {
   const name = useMemberNames();
   const parsed = scheduleSchema.safeParse(values);
   const payload = parsed.success ? toPayload(parsed.data) : null;
@@ -37,7 +45,11 @@ export function RotationPreview({ values }: { values: ScheduleForm }) {
   if (!payload) return <p className="text-ink-soft">Fill in the start, the rotation and at least one person to see who will be on call.</p>;
   if (preview.error) return <ErrorNote error={preview.error} />;
   if (!preview.data) return <Loading label="Working out the shifts" />;
-  const shifts = preview.data.shifts;
+  // An edit takes over at `since`; what this rotation would have done before then never happens.
+  const shifts = since
+    ? preview.data.shifts.filter((s) => new Date(s.end) > new Date(since)).map((s) => (new Date(s.start) < new Date(since) ? { ...s, start: since } : s))
+    : preview.data.shifts;
+  if (shifts.length === 0) return <p className="text-ink-soft">{since ? `Takes over ${formatDateTime(since, values.timezone)}. No shifts to show in the next months.` : "This schedule has no shifts ahead."}</p>;
   const primary = shifts.filter((s) => s.layer === "primary").slice(0, 8);
   const first = shifts[0];
   const last = shifts[Math.min(shifts.length - 1, 13)];
@@ -84,6 +96,10 @@ export function ScheduleFormPage() {
   const toast = useToast();
   const [applyFrom, setApplyFrom] = useState<"now" | "next_rotation">("next_rotation");
 
+  // The newest version, which may still be waiting for its hand-over: editing the one running now
+  // would hide that planned change and silently undo it.
+  const saved = existing.data?.versions.at(-1) ?? existing.data?.rotation;
+
   const defaults: ScheduleForm = useMemo(() => {
     const s = existing.data;
     if (s) {
@@ -95,10 +111,10 @@ export function ScheduleFormPage() {
         start_local: s.start_local,
         open_ended: !s.end_local,
         end_local: s.end_local ?? "",
-        interval: s.rotation?.interval ?? 7,
-        unit: s.rotation?.unit ?? "days",
-        primary: s.rotation?.primary ?? [],
-        secondary: s.rotation?.secondary ?? [],
+        interval: saved?.interval ?? 7,
+        unit: saved?.unit ?? "days",
+        primary: saved?.primary ?? [],
+        secondary: saved?.secondary ?? [],
         reminder_offsets_minutes: s.reminder_offsets_minutes,
         notify_on_boundary: s.notify_on_boundary,
       };
@@ -121,7 +137,7 @@ export function ScheduleFormPage() {
       reminder_offsets_minutes: [1440, 60],
       notify_on_boundary: true,
     };
-  }, [existing.data, org.data]);
+  }, [existing.data, saved, org.data]);
 
   const form = useForm<ScheduleForm>({ resolver: zodResolver(scheduleSchema), values: defaults, resetOptions: { keepDirtyValues: true } });
   const values = useWatch({ control: form.control }) as ScheduleForm;
@@ -130,7 +146,12 @@ export function ScheduleFormPage() {
   const rotationChanged =
     !!existing.data &&
     JSON.stringify([values.interval, values.unit, values.primary, values.secondary]) !==
-      JSON.stringify([existing.data.rotation?.interval, existing.data.rotation?.unit, existing.data.rotation?.primary, existing.data.rotation?.secondary]);
+      JSON.stringify([saved?.interval, saved?.unit, saved?.primary, saved?.secondary]);
+
+  // Where an edit to a running schedule takes over, the same choice the server makes.
+  const [openedAt] = useState(() => new Date().toISOString());
+  const planned = started && saved && "effective_from" in saved && saved.effective_from > openedAt ? saved.effective_from : undefined;
+  const since = !started ? undefined : !rotationChanged ? planned : (applyFrom === "next_rotation" && (existing.data?.on_call.next_rotation_at ?? existing.data?.end_at)) || openedAt;
 
   const save = useMutation({
     mutationFn: async (v: ScheduleForm) => {
@@ -149,21 +170,19 @@ export function ScheduleFormPage() {
       return api.patch<ScheduleDetail>(`/schedules/${id}`, body);
     },
     onSuccess: async (s) => {
-      await qc.invalidateQueries({ queryKey: keys.schedules });
-      await qc.invalidateQueries({ queryKey: keys.overview });
+      await refreshSchedules(qc);
       toast(editing ? "Schedule saved" : "Schedule created");
       navigate(`/schedules/${s.id}`);
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.field) {
-        const field = err.field.startsWith("rotation.") ? "primary" : err.field;
-        form.setError(field as keyof ScheduleForm, { message: err.message });
-      }
+      const field = shownField(err);
+      if (field) form.setError(field, { message: err.message }, { shouldFocus: true });
     },
   });
 
   if (!can("manage_schedules")) return <ErrorNote error={new Error("You need the scheduler role or higher to change schedules.")} />;
   if (editing && existing.isLoading) return <Loading />;
+  if (editing && !existing.data) return <ErrorNote error={existing.error ?? new Error("Schedule not found")} retry={() => existing.refetch()} />;
   if (members.isLoading) return <Loading />;
 
   const memberList = members.data ?? [];
@@ -237,9 +256,14 @@ export function ScheduleFormPage() {
             <Field label="Secondary rotation" htmlFor="secondary" hint="Optional backup, with its own order. Leave empty for no secondary.">
               <Controller control={form.control} name="secondary" render={({ field }) => <ParticipantList id="secondary" value={field.value} onChange={field.onChange} members={memberList} />} />
             </Field>
+            {planned && !rotationChanged && (
+              <p className="rounded-field bg-surface-2 px-4 py-3 text-sm text-ink-soft">
+                This rotation is already planned and takes over {formatDateTime(planned, values.timezone)}. Until then the previous one applies.
+              </p>
+            )}
             {editing && started && rotationChanged && (
               <div className="rounded-field bg-warn-soft p-4" role="note">
-                <p className="font-medium">This changes who is on call from now on.</p>
+                <p className="font-medium">This changes who is on call.</p>
                 <p className="mt-1 text-sm">Past shifts stay as they were. Pending Discord reminders are recalculated.</p>
                 <fieldset className="mt-3 flex flex-col gap-2">
                   <legend className="sr-only">When should the new rotation take over?</legend>
@@ -276,19 +300,20 @@ export function ScheduleFormPage() {
             />
           </section>
 
-          {save.error && !(save.error instanceof ApiError && save.error.field) && <ErrorNote error={new Error(errorMessage(save.error))} />}
+          {save.error && !shownField(save.error) && <ErrorNote error={new Error(errorMessage(save.error))} />}
           <div className="flex gap-2">
             <Button type="submit" variant="primary" disabled={save.isPending}>
               {editing ? "Save schedule" : "Create schedule"}
             </Button>
-            <Button onClick={() => navigate(-1)}>Cancel</Button>
+            <Button onClick={() => navigate(editing ? `/schedules/${id}` : "/schedules")}>Cancel</Button>
           </div>
         </div>
 
         <aside className="min-w-0 lg:sticky lg:top-10 lg:self-start">
           <section className="card overflow-hidden p-5 md:p-6" aria-live="polite">
             <h2 className="mb-4 text-lg font-semibold tracking-[-0.01em]">Preview</h2>
-            <RotationPreview values={values} />
+            <RotationPreview values={values} since={since} />
+            {editing && <p className="mt-5 text-sm text-ink-soft">Overrides are not shown here. They still apply on top.</p>}
           </section>
         </aside>
       </form>

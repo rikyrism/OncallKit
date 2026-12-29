@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { scheduleSchema, toPayload, type ScheduleForm } from "@/features/schedules/schema";
 import { validateWebhook } from "@/features/integrations/IntegrationsPage";
-import { localToUtc } from "@/features/schedules/ScheduleDetailPage";
 import { statusText } from "@/features/notifications/NotificationsPage";
-import { formatDateTime, localDateKey, toLocalInput } from "@/lib/time";
+import { formatDateTime, localDateKey, toLocalInput, localToUtc } from "@/lib/time";
 
 const base: ScheduleForm = {
   name: "DevOps On-call",
@@ -76,6 +75,17 @@ describe("time handling", () => {
     expect(localToUtc("2026-07-01T09:00", "America/New_York")).toBe("2026-07-01T13:00:00Z");
     expect(localToUtc("2026-12-01T09:00", "America/New_York")).toBe("2026-12-01T14:00:00Z");
     expect(localToUtc("nonsense", "UTC")).toBeNull();
+  });
+
+  it("resolves ambiguous and skipped times like the server", () => {
+    // Clocks go back: 02:30 happens twice, the first one counts.
+    expect(localToUtc("2026-10-25T02:30", "Europe/Berlin")).toBe("2026-10-25T00:30:00Z");
+    expect(localToUtc("2026-11-01T01:30", "America/New_York")).toBe("2026-11-01T05:30:00Z");
+    // Clocks go forward: 02:30 never happens, so the first moment after the gap (03:00).
+    expect(localToUtc("2027-03-28T02:30", "Europe/Berlin")).toBe("2027-03-28T01:00:00Z");
+    expect(localToUtc("2027-03-14T02:30", "America/New_York")).toBe("2027-03-14T07:00:00Z");
+    // A half-hour change.
+    expect(localToUtc("2026-10-04T02:15", "Australia/Lord_Howe")).toBe("2026-10-03T15:30:00Z");
   });
 });
 

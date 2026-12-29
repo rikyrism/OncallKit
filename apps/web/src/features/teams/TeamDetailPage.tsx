@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
-import { keys, useCan, useMemberNames, useMembers, useSchedules } from "@/lib/queries";
+import { keys, refreshSchedules, useCan, useMemberNames, useMembers, useSchedules } from "@/lib/queries";
 import type { Team } from "@/lib/types";
 import { Button, ConfirmDialog, ErrorNote, Page, PageHeader, Panel, RowsSkeleton, Select, useToast } from "@/components/ui";
 import { Person } from "@/components/person";
@@ -33,10 +33,13 @@ export function TeamDetailPage() {
   const remove = useMutation({
     mutationFn: () => api.delete(`/teams/${id}`),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: keys.teams });
       toast("Team deleted");
       navigate("/teams");
+      // Its schedules lose their team and its integrations are gone.
+      qc.removeQueries({ queryKey: [...keys.teams, id] });
+      await Promise.all([qc.invalidateQueries({ queryKey: keys.teams }), refreshSchedules(qc), qc.invalidateQueries({ queryKey: keys.integrations })]);
     },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
 
   if (team.isLoading) return <RowsSkeleton />;
@@ -75,7 +78,7 @@ export function TeamDetailPage() {
               <li key={uid} className="flex min-h-9 items-center justify-between gap-4">
                 <Person id={uid} name={name(uid)} />
                 {manage && (
-                  <Button size="sm" variant="ghost" className="-mr-3" aria-label={`Remove ${name(uid)}`} onClick={() => setMembers.mutate(t.member_ids.filter((x) => x !== uid))}>
+                  <Button size="sm" variant="ghost" className="-mr-3" disabled={setMembers.isPending} aria-label={`Remove ${name(uid)}`} onClick={() => setMembers.mutate(t.member_ids.filter((x) => x !== uid))}>
                     Remove
                   </Button>
                 )}
@@ -83,7 +86,7 @@ export function TeamDetailPage() {
             ))}
           </ul>
           {manage && outside.length > 0 && (
-            <Select aria-label="Add a person" className="mt-5" value="" onChange={(e) => e.target.value && setMembers.mutate([...t.member_ids, e.target.value])}>
+            <Select aria-label="Add a person" className="mt-5" disabled={setMembers.isPending} value="" onChange={(e) => e.target.value && setMembers.mutate([...t.member_ids, e.target.value])}>
               <option value="">Add a person…</option>
               {outside.map((m) => (
                 <option key={m.user_id} value={m.user_id}>

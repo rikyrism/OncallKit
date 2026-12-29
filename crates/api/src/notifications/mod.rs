@@ -125,9 +125,12 @@ pub async fn enqueue(tx: &mut Transaction<'_, Postgres>, event: NewEvent<'_>) ->
     let result = sqlx::query(
         "INSERT INTO notification_events (organization_id, schedule_id, team_id, event_type, tags, dedupe_key, payload, scheduled_for, exclude_integration_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (dedupe_key) DO UPDATE SET status = 'pending', payload = EXCLUDED.payload, scheduled_for = EXCLUDED.scheduled_for
+         ON CONFLICT (dedupe_key) DO UPDATE SET status = 'pending', payload = EXCLUDED.payload, scheduled_for = EXCLUDED.scheduled_for,
+             team_id = EXCLUDED.team_id, event_type = EXCLUDED.event_type, tags = EXCLUDED.tags
          WHERE notification_events.status = 'superseded'
-            OR (notification_events.status = 'pending' AND notification_events.payload IS DISTINCT FROM EXCLUDED.payload)",
+            OR (notification_events.status = 'pending'
+                AND (notification_events.payload, notification_events.team_id, notification_events.event_type, notification_events.tags)
+                    IS DISTINCT FROM (EXCLUDED.payload, EXCLUDED.team_id, EXCLUDED.event_type, EXCLUDED.tags))",
     )
     .bind(event.organization_id)
     .bind(event.schedule_id)

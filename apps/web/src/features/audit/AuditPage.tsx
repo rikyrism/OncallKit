@@ -6,7 +6,7 @@ import type { AuditEntry, Page as PageOf } from "@/lib/types";
 import { Empty, ErrorNote, Page, PageHeader, Pager, Rows, RowsSkeleton, Select } from "@/components/ui";
 import { browserTimezone, formatDateTime } from "@/lib/time";
 
-const GROUPS = ["schedule", "override", "team", "member", "invitation", "integration", "organization", "delivery"];
+const GROUPS = ["schedule", "override", "swap", "team", "member", "invitation", "integration", "organization", "delivery", "calendar_feed"];
 
 function describe(e: AuditEntry): string {
   const words = e.action.replace(/[._]/g, " ");
@@ -33,7 +33,7 @@ export function AuditPage() {
         <option value="">Every kind of change</option>
         {GROUPS.map((g) => (
           <option key={g} value={g}>
-            {g.charAt(0).toUpperCase() + g.slice(1)}
+            {(g.charAt(0).toUpperCase() + g.slice(1)).replace("_", " ")}
           </option>
         ))}
       </Select>

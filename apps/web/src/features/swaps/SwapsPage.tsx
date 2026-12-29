@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, query } from "@/lib/api";
-import { keys, useCan, useMe, useMemberNames, useMembers, useSchedules, useSwaps } from "@/lib/queries";
+import { keys, refreshSchedules, useCan, useMe, useMemberNames, useMembers, useSchedules, useSwaps } from "@/lib/queries";
 import type { Shift, SwapRequest, SwapStatus } from "@/lib/types";
 import {
   Button,
@@ -89,7 +89,7 @@ export function RequestSwapDialog({
         (s) =>
           s.user_id === target &&
           s.layer === chosen.layer &&
-          (s.end <= chosen.start || s.start >= chosen.end),
+          (new Date(s.end) <= new Date(chosen.start) || new Date(s.start) >= new Date(chosen.end)),
       )
     : [];
   const offered = theirShifts.find((s) => shiftKey(s) === exchange);
@@ -303,8 +303,7 @@ export function SwapsPage() {
     onSuccess: async (swap) => {
       await qc.invalidateQueries({ queryKey: keys.swaps });
       if (swap.status === "accepted") {
-        await qc.invalidateQueries({ queryKey: keys.schedules });
-        await qc.invalidateQueries({ queryKey: keys.overview });
+        await refreshSchedules(qc);
       }
       toast(
         swap.status === "accepted" ? "Swap accepted. The schedule is updated." : `Request ${swap.status}`,

@@ -11,4 +11,8 @@ ignore = [
     # p256/p384 (openidconnect) for ECDSA signature *verification*, which handles only public
     # values. The fix is in crypto-bigint 0.7, which the elliptic-curve 0.13 line cannot use.
     "RUSTSEC-2026-0387",
+    # libsqlite3-sys: a flaw in the bundled C SQLite. Listed in Cargo.lock only because sqlx declares
+    # its optional SQLite driver; OncallKit enables just the PostgreSQL one, so this crate is never
+    # compiled (`cargo tree --target all -i libsqlite3-sys` finds nothing).
+    "RUSTSEC-2026-0459",
 ]

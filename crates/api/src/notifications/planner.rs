@@ -90,9 +90,9 @@ pub fn plan(loaded: &LoadedSchedule, people: &HashMap<Uuid, PersonRef>, team_nam
         let secondary_now = spec.on_call_at(Layer::Secondary, at);
 
         if row.notify_on_boundary {
-            let by_rotation = [primary_t, secondary_t]
-                .iter()
-                .any(|t| t.as_ref().and_then(|t| t.shift.as_ref()).is_some_and(|s| matches!(s.source, ShiftSource::Rotation { .. })));
+            // Coverage that simply ends (no next shift) is the schedule's doing, not an override's.
+            let by_rotation =
+                [primary_t, secondary_t].into_iter().flatten().any(|t| t.shift.as_ref().is_none_or(|s| matches!(s.source, ShiftSource::Rotation { .. })));
             let mut tags = Vec::new();
             if by_rotation {
                 tags.push(EventKind::RotationChanged);
@@ -300,6 +300,19 @@ mod tests {
         let b: Vec<String> = plan(&l, &HashMap::new(), None, now + Duration::seconds(30)).into_iter().map(|e| e.key).collect();
         assert_eq!(a, b);
         assert!(a.iter().any(|k| k.starts_with("reminder:")));
+    }
+
+    #[test]
+    fn the_end_of_a_schedule_is_not_announced_as_an_override() {
+        let start: DateTime<Utc> = "2026-11-03T02:00:00Z".parse().unwrap();
+        let mut l = loaded(start, vec![], &[Uuid::from_u128(10)]);
+        let end = start + Duration::days(3);
+        l.row.end_at = Some(end);
+        l.spec.end = Some(end);
+        let events = plan(&l, &HashMap::new(), None, end - Duration::minutes(5));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, EventKind::RotationChanged);
+        assert_eq!(events[0].payload.cause.as_deref(), Some("rotation"));
     }
 
     #[test]

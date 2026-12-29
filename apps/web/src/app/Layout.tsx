@@ -2,10 +2,10 @@ import { useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, Bell, BookOpen, CalendarClock, Ellipsis, LayoutGrid, LogOut, Moon, Plug, ScrollText, Settings, Sun, SunMoon, Users, UsersRound } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, ApiError, errorMessage } from "@/lib/api";
 import { useCan, useMe } from "@/lib/queries";
 import type { Permission } from "@/lib/types";
-import { cx, Dialog, IconButton, Segmented, Select } from "@/components/ui";
+import { cx, Dialog, IconButton, Segmented, Select, useToast } from "@/components/ui";
 import { Avatar } from "@/components/person";
 import { Wordmark } from "./Logo";
 import { useTheme } from "./theme";
@@ -63,16 +63,30 @@ function Account({ onNavigate }: { onNavigate?: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [theme, setTheme] = useTheme();
+  const toast = useToast();
 
   async function switchOrg(id: string) {
-    await api.post(`/organizations/${id}/activate`);
+    try {
+      await api.post(`/organizations/${id}/activate`);
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+      return;
+    }
     await qc.invalidateQueries();
     navigate("/");
     onNavigate?.();
   }
 
   async function signOut() {
-    await api.post("/auth/logout").catch(() => {});
+    try {
+      await api.post("/auth/logout");
+    } catch (e) {
+      // An expired session is as good as signed out; anything else means still signed in.
+      if (!(e instanceof ApiError && e.status === 401)) {
+        toast(errorMessage(e), "danger");
+        return;
+      }
+    }
     qc.clear();
     navigate("/login");
   }

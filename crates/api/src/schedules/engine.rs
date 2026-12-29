@@ -721,4 +721,87 @@ mod tests {
         assert_eq!(spec.on_call_at(Layer::Primary, new_start).map(|s| s.user_id), Some(user(RIKY)));
         assert_eq!(spec.on_call_at(Layer::Primary, new_start + Duration::days(1)).map(|s| s.user_id), Some(user(ANDI)));
     }
+
+    /// The engine against a deliberately naive model (walk every boundary from the start, then
+    /// apply overrides one by one) over many pseudo-random schedules, daylight saving included.
+    #[test]
+    fn agrees_with_a_naive_model_on_random_schedules() {
+        let mut seed: u64 = 0x5EED;
+        let mut next = move |max: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as i64) % max
+        };
+        let zones = ["Asia/Jakarta", "Europe/Berlin", "America/New_York", "Australia/Lord_Howe", "America/St_Johns", "UTC"];
+        let units = [RotationUnit::Hours, RotationUnit::Days, RotationUnit::Weeks];
+        for case in 0..400 {
+            let tz: Tz = zones[next(zones.len() as i64) as usize].parse().unwrap();
+            let start =
+                resolve_local(tz, NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap() + Duration::minutes(next(365 * 24 * 4) * 15));
+            let end = (next(3) == 0).then(|| start + Duration::hours(24 + next(24 * 60)));
+            let mut effective = start;
+            let mut versions = Vec::new();
+            for _ in 0..=next(3) {
+                let unit = units[next(3) as usize];
+                let interval = 1 + next(if unit == RotationUnit::Hours { 36 } else { 4 }) as u32;
+                let people = |n: i64, shift: i64| (0..n).map(|i| 1 + ((i + shift) % 5) as u128).collect::<Vec<_>>();
+                versions.push(version(effective, interval, unit, &people(1 + next(4), next(5)), &people(next(4), next(5))));
+                effective += Duration::minutes(1 + next(20 * 24 * 60));
+            }
+            let overrides: Vec<Override> = (0..next(5))
+                .map(|i| {
+                    let from = start - Duration::hours(24) + Duration::minutes(next(60 * 24 * 60));
+                    Override {
+                        id: user(1000 + i as u128),
+                        layer: Layer::ALL[next(2) as usize],
+                        user_id: user(1 + next(5) as u128),
+                        start: from,
+                        end: from + Duration::minutes(1 + next(10 * 24 * 60)),
+                    }
+                })
+                .collect();
+            let spec = ScheduleSpec::new(tz, start, end, versions, overrides);
+
+            let naive = |layer: Layer, t: DateTime<Utc>| -> Option<Uuid> {
+                if t < spec.start || spec.end.is_some_and(|e| t >= e) {
+                    return None;
+                }
+                if let Some(o) = spec.overrides.iter().rfind(|o| o.layer == layer && o.start <= t && t < o.end) {
+                    return Some(o.user_id);
+                }
+                let v = spec.versions.iter().rfind(|v| v.effective_from <= t).unwrap_or(&spec.versions[0]);
+                let mut n = 0;
+                while spec.boundary(v, n + 1) <= t {
+                    n += 1;
+                }
+                let people = v.participants(layer);
+                (!people.is_empty()).then(|| people[n as usize % people.len()])
+            };
+
+            let (from, to) = (start - Duration::days(2), start + Duration::days(70));
+            for layer in Layer::ALL {
+                let shifts = spec.layer_shifts(layer, from, to);
+                for pair in shifts.windows(2) {
+                    assert!(pair[0].end <= pair[1].start, "case {case}: shifts overlap: {pair:?}");
+                }
+                assert!(shifts.iter().all(|s| s.start < s.end), "case {case}: empty shift");
+                // Random instants, plus both sides of every edge.
+                let mut instants: Vec<DateTime<Utc>> = (0..40).map(|_| from + Duration::minutes(next(72 * 24 * 60))).collect();
+                instants.extend(shifts.iter().flat_map(|s| [s.start, s.start - Duration::seconds(1), s.end, s.end - Duration::seconds(1)]));
+                for t in instants.into_iter().filter(|t| *t < to) {
+                    let expected = naive(layer, t);
+                    assert_eq!(spec.on_call_at(layer, t).map(|s| s.user_id), expected, "case {case}, {layer:?} at {t}");
+                    assert_eq!(shifts.iter().find(|s| s.start <= t && t < s.end).map(|s| s.user_id), expected, "case {case}, {layer:?} at {t}, from the list");
+                }
+                // A hand-over is reported exactly where the person changes.
+                let transitions = spec.transitions(layer, from, to);
+                for t in &transitions {
+                    assert_ne!(t.previous_user_id, t.user_id, "case {case}");
+                    assert_eq!((t.previous_user_id, t.user_id), (naive(layer, t.at - Duration::seconds(1)), naive(layer, t.at)), "case {case} at {}", t.at);
+                }
+                let edges: std::collections::BTreeSet<_> = shifts.iter().flat_map(|s| [s.start, s.end]).filter(|t| *t < to).collect();
+                let changes = edges.iter().filter(|t| naive(layer, **t - Duration::seconds(1)) != naive(layer, **t)).count();
+                assert_eq!(transitions.len(), changes, "case {case}, {layer:?}");
+            }
+        }
+    }
 }

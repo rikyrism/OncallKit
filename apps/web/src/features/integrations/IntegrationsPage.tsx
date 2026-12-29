@@ -188,7 +188,11 @@ export function IntegrationsPage() {
   });
   const toggle = useMutation({
     mutationFn: (i: Integration) => api.patch(`/integrations/${i.id}`, { enabled: !i.enabled }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.integrations }),
+    onSuccess: async (_, i) => {
+      await qc.invalidateQueries({ queryKey: keys.integrations });
+      toast(i.enabled ? `${i.name} turned off` : `${i.name} turned on`);
+    },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
   const remove = useMutation({
     mutationFn: (i: Integration) => api.delete(`/integrations/${i.id}`),
@@ -197,6 +201,7 @@ export function IntegrationsPage() {
       setDeleting(null);
       toast("Integration deleted");
     },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
 
   if (!can("view_integrations")) return <ErrorNote error={new Error("Only administrators can see integrations.")} />;

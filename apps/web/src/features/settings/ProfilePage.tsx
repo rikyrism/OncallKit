@@ -26,7 +26,11 @@ export function ProfilePage() {
   });
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete(`/me/sessions/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["sessions"] }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["sessions"] });
+      toast("Session signed out");
+    },
+    onError: (e) => toast(errorMessage(e), "danger"),
   });
   if (!me || !values) return <Loading />;
   const tz = browserTimezone();
@@ -74,7 +78,7 @@ export function ProfilePage() {
                 </p>
               </div>
               {!s.current && (
-                <Button size="sm" onClick={() => revoke.mutate(s.id)}>
+                <Button size="sm" disabled={revoke.isPending} onClick={() => revoke.mutate(s.id)}>
                   Sign out
                 </Button>
               )}

@@ -107,3 +107,29 @@ export function allTimezones(): string[] {
 export function browserTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
+
+/**
+ * Convert a wall-clock time in `tz` to a UTC ISO string, by the same rules as the server: a time
+ * that happens twice (clocks going back) means the first one, and a time that is skipped (clocks
+ * going forward) means the moment right after the gap.
+ */
+export function localToUtc(local: string, tz: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
+  if (!m) return null;
+  const asUtc = (s: string) => Date.parse(`${s}:00Z`);
+  const wall = asUtc(local);
+  if (Number.isNaN(wall)) return null;
+  const shown = (t: number) => asUtc(toLocalInput(new Date(t), tz));
+  const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // The zone's offsets on either side of the wanted time: they differ only around a clock change.
+  const candidates = [wall - 86_400_000, wall + 86_400_000].map((t) => wall - (shown(t) - t)).sort((a, b) => a - b) as [number, number];
+  const exact = candidates.find((t) => shown(t) === wall);
+  if (exact !== undefined) return iso(exact);
+  let [before, after] = [candidates[0] - 60_000, candidates[1] + 60_000];
+  while (after - before > 60_000) {
+    const mid = Math.floor((before + after) / 2 / 60_000) * 60_000;
+    if (shown(mid) >= wall) after = mid;
+    else before = mid;
+  }
+  return iso(after);
+}

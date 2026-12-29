@@ -16,6 +16,7 @@ use crate::{
     config::OrgCreation,
     crypto::{hash_token, random_token},
     error::{AppError, AppResult},
+    notifications::planner,
     rbac::{Permission, Role},
     schedules::repo as schedule_repo,
     state::AppState,
@@ -101,10 +102,22 @@ pub async fn create(State(state): State<AppState>, user: CurrentUser, Json(body)
         .bind(user.user_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE sessions SET active_organization_id = $1 WHERE id = $2").bind(org.id).bind(user.session_id).execute(&mut *tx).await?;
+    open_in_sessions(&mut tx, org.id, &user).await?;
     audit::record_tx(&mut tx, Some(org.id), Some(user.user_id), "organization.created", "organization", Some(org.id), json!({ "name": name })).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(org)))
+}
+
+/// Make a just-joined organization the active one here, and on the user's other devices that were
+/// still waiting for a first organization.
+async fn open_in_sessions(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, organization_id: Uuid, user: &CurrentUser) -> sqlx::Result<()> {
+    sqlx::query("UPDATE sessions SET active_organization_id = $1 WHERE id = $2 OR (user_id = $3 AND active_organization_id IS NULL)")
+        .bind(organization_id)
+        .bind(user.session_id)
+        .bind(user.user_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub async fn get(State(state): State<AppState>, user: CurrentUser, Path(id): Path<Uuid>) -> AppResult<Json<Organization>> {
@@ -275,14 +288,27 @@ pub async fn remove_member(State(state): State<AppState>, ctx: OrgContext, Path(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE sessions SET active_organization_id = NULL WHERE user_id = $1 AND active_organization_id = $2")
-        .bind(user_id)
-        .bind(ctx.organization_id)
-        .execute(&mut *tx)
-        .await?;
+    // Their open sessions move on to another organization they belong to, if there is one.
+    sqlx::query(
+        "UPDATE sessions SET active_organization_id =
+            (SELECT organization_id FROM organization_memberships WHERE user_id = $1 ORDER BY created_at LIMIT 1)
+         WHERE user_id = $1 AND active_organization_id = $2",
+    )
+    .bind(user_id)
+    .bind(ctx.organization_id)
+    .execute(&mut *tx)
+    .await?;
     audit::record_tx(&mut tx, Some(ctx.organization_id), Some(ctx.user_id()), "member.removed", "user", Some(user_id), json!({ "role": current.as_str() }))
         .await?;
+    let schedules: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM schedules WHERE organization_id = $1 AND status <> 'archived'")
+        .bind(ctx.organization_id)
+        .fetch_all(&mut *tx)
+        .await?;
     tx.commit().await?;
+    // Messages already planned may still name them.
+    for id in schedules {
+        planner::plan_schedule_by_id(&state, id).await.ok();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -351,6 +377,10 @@ pub async fn transfer_ownership(State(state): State<AppState>, ctx: OrgContext, 
         return Err(AppError::validation("user_id", "you already own this organization"));
     }
     let mut tx = state.db.begin().await?;
+    // Checked again under a lock, so two transfers at once cannot leave two owners.
+    if member_role(&mut tx, ctx.organization_id, ctx.user_id()).await? != Role::Owner {
+        return Err(AppError::forbidden());
+    }
     member_role(&mut tx, ctx.organization_id, body.user_id).await?;
     sqlx::query("UPDATE organization_memberships SET role = 'owner' WHERE organization_id = $1 AND user_id = $2")
         .bind(ctx.organization_id)
@@ -557,7 +587,7 @@ pub async fn accept_invitation(State(state): State<AppState>, user: CurrentUser,
         .execute(&mut *tx)
         .await?;
     sqlx::query("UPDATE invitations SET accepted_at = now(), accepted_by = $2 WHERE id = $1").bind(invitation_id).bind(user.user_id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE sessions SET active_organization_id = $1 WHERE id = $2").bind(organization_id).bind(user.session_id).execute(&mut *tx).await?;
+    open_in_sessions(&mut tx, organization_id, &user).await?;
     audit::record_tx(&mut tx, Some(organization_id), Some(user.user_id), "invitation.accepted", "invitation", Some(invitation_id), json!({ "role": role }))
         .await?;
     tx.commit().await?;

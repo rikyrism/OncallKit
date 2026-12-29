@@ -419,7 +419,13 @@ pub async fn update(State(state): State<AppState>, ctx: OrgContext, Path(id): Pa
             change = json!({ "rotation": "replaced" });
         } else {
             let effective_from = match body.apply_from {
-                Some(ApplyFrom::NextRotation) => loaded.spec.next_rotation_boundary(Layer::Primary, now).unwrap_or(now),
+                // No hand-over left before the end: the last shift still finishes as planned, so the
+                // new rotation only matters if the schedule is extended later.
+                Some(ApplyFrom::NextRotation) => {
+                    let mut spec = loaded.spec.clone();
+                    spec.end = times.end;
+                    spec.next_rotation_boundary(Layer::Primary, now).or(times.end.filter(|end| *end > now)).unwrap_or(now)
+                }
                 _ => now,
             };
             // Versions scheduled after this one are replaced by it.
@@ -428,6 +434,17 @@ pub async fn update(State(state): State<AppState>, ctx: OrgContext, Path(id): Pa
                 .await?;
             change = json!({ "rotation": "new_version", "effective_from": effective_from });
         }
+    } else if !started && times.start != row.start_at {
+        // The rotation begins with the schedule. Left at the old start, a later edit would treat
+        // it as still to come and replace the shifts already served.
+        sqlx::query(
+            "DELETE FROM schedule_versions WHERE schedule_id = $1
+               AND effective_from < (SELECT max(effective_from) FROM schedule_versions WHERE schedule_id = $1)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE schedule_versions SET effective_from = $2 WHERE schedule_id = $1").bind(id).bind(times.start).execute(&mut *tx).await?;
     }
     audit::record_tx(&mut tx, Some(ctx.organization_id), Some(ctx.user_id()), "schedule.updated", "schedule", Some(id), change.clone()).await?;
     if body.status.as_deref() == Some("archived") {
@@ -562,6 +579,12 @@ pub async fn create_override(
     }
     if end <= Utc::now() {
         return Err(AppError::validation("end_local", "an override must end in the future"));
+    }
+    if end <= loaded.row.start_at {
+        return Err(AppError::validation("end_local", "the schedule has not started by then, so there is nothing to override"));
+    }
+    if loaded.row.end_at.is_some_and(|schedule_end| start >= schedule_end) {
+        return Err(AppError::validation("start_local", "the schedule has ended by then, so there is nothing to override"));
     }
     if body.reason.chars().count() > 500 {
         return Err(AppError::validation("reason", "keep the reason under 500 characters"));
