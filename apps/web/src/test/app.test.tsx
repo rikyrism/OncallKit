@@ -101,6 +101,7 @@ describe("rotation preview", () => {
           body: {
             start_at: "2026-11-03T02:00:00Z",
             end_at: null,
+            effective_from: "2026-11-03T02:00:00Z",
             shifts: [
               { layer: "primary", user_id: "u1", start: "2026-11-03T02:00:00Z", end: "2026-11-10T02:00:00Z", source: { kind: "rotation", index: 0 } },
               { layer: "primary", user_id: "u2", start: "2026-11-10T02:00:00Z", end: "2026-11-17T02:00:00Z", source: { kind: "rotation", index: 1 } },
@@ -315,7 +316,7 @@ describe("editing a schedule", () => {
       if (url === "/me") return { status: 200, body: meFixture("admin", ADMIN) };
       if (url === "/members") return { status: 200, body: [person("u1", "Riky"), person("u2", "Andi")] };
       if (url === "/schedules/s1") return init?.method === "PATCH" ? saveResponse : { status: 200, body: schedule };
-      if (url === "/schedules/preview") return { status: 200, body: { start_at: "", end_at: null, shifts: [] } };
+      if (url === "/schedules/preview") return { status: 200, body: { start_at: "", end_at: null, effective_from: "2099-01-01T02:00:00Z", shifts: [] } };
       return { status: 200, body: [] };
     });
     renderWithProviders(
@@ -335,6 +336,18 @@ describe("editing a schedule", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
     expect(await screen.findByText("Schedule page")).toBeInTheDocument();
     expect(JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init?.body))).not.toHaveProperty("rotation");
+  });
+
+  it("previews an edit from the real turns of the schedule, exactly as it will be saved", async () => {
+    const calls = setup({ status: 200, body: { id: "s1" } });
+    const previews = () => calls.filter((c) => c.url === "/schedules/preview").map((c) => JSON.parse(String(c.init?.body)));
+    await userEvent.selectOptions(await screen.findByLabelText("Primary rotation"), "u1");
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ schedule_id: "s1", apply_from: "next_rotation", rotation: { primary: ["u2", "u1"] } }));
+    await userEvent.click(screen.getByLabelText(/Immediately/));
+    await waitFor(() => expect(previews().at(-1)).toMatchObject({ schedule_id: "s1", apply_from: "now" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    await screen.findByText("Schedule page");
+    expect(JSON.parse(String(calls.find((c) => c.init?.method === "PATCH")!.init?.body))).toMatchObject({ apply_from: "now", rotation: { primary: ["u2", "u1"] } });
   });
 
   it("shows server errors that belong to no visible field, and Cancel always leads somewhere", async () => {

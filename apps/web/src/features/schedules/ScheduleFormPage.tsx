@@ -30,26 +30,30 @@ function shownField(err: Error): keyof ScheduleForm | null {
   return (["name", "start_local", "end_local"] as const).find((f) => f === err.field) ?? null;
 }
 
+/** What the preview of a saved schedule continues from. Without `apply_from`, its rotation stays as saved. */
+interface PreviewEdit {
+  schedule_id: string;
+  apply_from?: "now" | "next_rotation";
+}
+
 /** Live preview of the rotation, computed by the same server-side engine that runs in production. */
-export function RotationPreview({ values, since }: { values: ScheduleForm; since?: string }) {
+export function RotationPreview({ values, edit }: { values: ScheduleForm; edit?: PreviewEdit }) {
   const name = useMemberNames();
   const parsed = scheduleSchema.safeParse(values);
   const payload = parsed.success ? toPayload(parsed.data) : null;
-  const key = useDebounced(payload ? JSON.stringify(payload) : null, 350);
+  const key = useDebounced(payload ? JSON.stringify({ ...payload, ...edit }) : null, 350);
   const preview = useQuery({
     queryKey: ["schedule-preview", key],
-    queryFn: () => api.post<{ start_at: string; end_at: string | null; shifts: Shift[] }>("/schedules/preview", JSON.parse(key!)),
+    queryFn: () => api.post<{ start_at: string; end_at: string | null; effective_from: string; shifts: Shift[] }>("/schedules/preview", JSON.parse(key!)),
     enabled: !!key,
+    staleTime: 0, // A running schedule moves on, and other people edit it.
     placeholderData: (prev) => prev,
   });
   if (!payload) return <p className="text-ink-soft">Fill in the start, the rotation and at least one person to see who will be on call.</p>;
   if (preview.error) return <ErrorNote error={preview.error} />;
   if (!preview.data) return <Loading label="Working out the shifts" />;
-  // An edit takes over at `since`; what this rotation would have done before then never happens.
-  const shifts = since
-    ? preview.data.shifts.filter((s) => new Date(s.end) > new Date(since)).map((s) => (new Date(s.start) < new Date(since) ? { ...s, start: since } : s))
-    : preview.data.shifts;
-  if (shifts.length === 0) return <p className="text-ink-soft">{since ? `Takes over ${formatDateTime(since, values.timezone)}. No shifts to show in the next months.` : "This schedule has no shifts ahead."}</p>;
+  const { shifts, effective_from } = preview.data;
+  if (shifts.length === 0) return <p className="text-ink-soft">{edit ? `Takes over ${formatDateTime(effective_from, values.timezone)}. No shifts to show in the next months.` : "This schedule has no shifts ahead."}</p>;
   const primary = shifts.filter((s) => s.layer === "primary").slice(0, 8);
   const first = shifts[0];
   const last = shifts[Math.min(shifts.length - 1, 13)];
@@ -148,10 +152,8 @@ export function ScheduleFormPage() {
     JSON.stringify([values.interval, values.unit, values.primary, values.secondary]) !==
       JSON.stringify([saved?.interval, saved?.unit, saved?.primary, saved?.secondary]);
 
-  // Where an edit to a running schedule takes over, the same choice the server makes.
   const [openedAt] = useState(() => new Date().toISOString());
   const planned = started && saved && "effective_from" in saved && saved.effective_from > openedAt ? saved.effective_from : undefined;
-  const since = !started ? undefined : !rotationChanged ? planned : (applyFrom === "next_rotation" && (existing.data?.on_call.next_rotation_at ?? existing.data?.end_at)) || openedAt;
 
   const save = useMutation({
     mutationFn: async (v: ScheduleForm) => {
@@ -264,14 +266,14 @@ export function ScheduleFormPage() {
             {editing && started && rotationChanged && (
               <div className="rounded-field bg-warn-soft p-4" role="note">
                 <p className="font-medium">This changes who is on call.</p>
-                <p className="mt-1 text-sm">Past shifts stay as they were. Pending Discord reminders are recalculated.</p>
+                <p className="mt-1 text-sm">Past shifts stay as they were, and turns continue from whoever is on call. Pending Discord reminders are recalculated.</p>
                 <fieldset className="mt-3 flex flex-col gap-2">
                   <legend className="sr-only">When should the new rotation take over?</legend>
                   <label className="flex items-start gap-2.5 pointer-coarse:py-1.5">
                     <input type="radio" className="mt-1 size-4 shrink-0 accent-accent" checked={applyFrom === "next_rotation"} onChange={() => setApplyFrom("next_rotation")} /> At the next hand-over (the current shift finishes as planned)
                   </label>
                   <label className="flex items-start gap-2.5 pointer-coarse:py-1.5">
-                    <input type="radio" className="mt-1 size-4 shrink-0 accent-accent" checked={applyFrom === "now"} onChange={() => setApplyFrom("now")} /> Immediately
+                    <input type="radio" className="mt-1 size-4 shrink-0 accent-accent" checked={applyFrom === "now"} onChange={() => setApplyFrom("now")} /> Immediately (whoever is on call stays until the hand-over, unless you removed them)
                   </label>
                 </fieldset>
               </div>
@@ -312,7 +314,7 @@ export function ScheduleFormPage() {
         <aside className="min-w-0 lg:sticky lg:top-10 lg:self-start">
           <section className="card overflow-hidden p-5 md:p-6" aria-live="polite">
             <h2 className="mb-4 text-lg font-semibold tracking-[-0.01em]">Preview</h2>
-            <RotationPreview values={values} since={since} />
+            <RotationPreview values={values} edit={id && started ? { schedule_id: id, apply_from: rotationChanged ? applyFrom : undefined } : undefined} />
             {editing && <p className="mt-5 text-sm text-ink-soft">Overrides are not shown here. They still apply on top.</p>}
           </section>
         </aside>

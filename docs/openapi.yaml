@@ -147,7 +147,7 @@ components:
       description: |
         All fields optional. `timezone` and `start_local` can change only before the schedule starts.
         A new `rotation` on a started schedule creates a new version effective `now` or at the
-        `next_rotation`; past shifts never change.
+        `next_rotation`; past shifts never change, and turns continue from whoever is on call.
       properties:
         name: { type: string }
         description: { type: string }
@@ -197,6 +197,8 @@ components:
         unit: { type: string }
         primary: { type: array, items: { type: string, format: uuid } }
         secondary: { type: array, items: { type: string, format: uuid } }
+        primary_offset: { type: integer, minimum: 0, description: "Shift n belongs to participant (n + offset) mod count" }
+        secondary_offset: { type: integer, minimum: 0 }
     Override:
       type: object
       properties:
@@ -308,7 +310,7 @@ paths:
       summary: Google redirects here; creates a session and redirects into the app
       security: []
       responses:
-        "303": { description: Redirect to the app, or to /login?error=<code> }
+        "303": { description: "Redirect to the app, or to /login?error=<code>" }
   /auth/dev/login:
     post:
       summary: Development-only sign-in (AUTH_DEV_LOGIN=true, never in production)
@@ -442,8 +444,20 @@ paths:
   /schedules/preview:
     post:
       summary: Shifts a configuration would produce, without saving
-      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/ScheduleInput" } } } }
-      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { start_at: { type: string }, end_at: { type: [string, "null"] }, shifts: { type: array, items: { $ref: "#/components/schemas/Shift" } } } } } } } }
+      description: |
+        With `schedule_id` of a schedule that has started, shows the edit as saving it would apply it.
+        Leave out `apply_from` when the rotation stays as saved.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/ScheduleInput" }
+                - type: object
+                  properties:
+                    schedule_id: { type: string, format: uuid }
+                    apply_from: { type: string, enum: [now, next_rotation] }
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { start_at: { type: string }, end_at: { type: [string, "null"] }, effective_from: { type: string, format: date-time }, shifts: { type: array, items: { $ref: "#/components/schemas/Shift" } } } } } } } }
   /schedules/{id}:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     get:

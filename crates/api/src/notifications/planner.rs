@@ -236,7 +236,7 @@ pub async fn plan_all(state: &AppState) -> anyhow::Result<usize> {
 mod tests {
     use super::*;
     use crate::schedules::{
-        engine::{RotationUnit, RotationVersion, ScheduleSpec},
+        engine::{RotationUnit, ScheduleSpec},
         repo::{ScheduleRow, VersionView},
     };
 
@@ -263,15 +263,11 @@ mod tests {
             unit: RotationUnit::Days,
             primary: users.to_vec(),
             secondary: vec![],
+            primary_offset: 0,
+            secondary_offset: 0,
             created_at: start,
         };
-        let spec = ScheduleSpec::new(
-            chrono_tz::UTC,
-            start,
-            None,
-            vec![RotationVersion { effective_from: start, interval: 1, unit: RotationUnit::Days, primary: users.to_vec(), secondary: vec![] }],
-            vec![],
-        );
+        let spec = ScheduleSpec::new(chrono_tz::UTC, start, None, vec![version.to_engine()], vec![]);
         LoadedSchedule { row, versions: vec![version], overrides: vec![], spec }
     }
 

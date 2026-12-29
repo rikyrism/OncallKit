@@ -11,8 +11,9 @@
 //! * A local time skipped by a DST gap resolves to the first valid instant after the gap; an
 //!   ambiguous local time (DST fold) resolves to its earlier occurrence.
 //! * Rotation configuration is versioned. A version applies from its `effective_from` until the
-//!   next version begins, which is how edits avoid rewriting history. Every version rotates from
-//!   the schedule's start anchor, so participant order continues predictably.
+//!   next version begins, which is how edits avoid rewriting history. Every version keeps the
+//!   hand-over times of the schedule's start anchor, and carries an offset per layer so the turn
+//!   order continues from whoever was on call (see [`ScheduleSpec::continue_turns`]).
 //! * Overrides replace the rotation assignee for their window. When overrides overlap, the one
 //!   created last wins.
 
@@ -81,9 +82,26 @@ pub struct RotationVersion {
     pub unit: RotationUnit,
     pub primary: Vec<Uuid>,
     pub secondary: Vec<Uuid>,
+    /// Added to the shift index before picking the participant.
+    pub primary_offset: u32,
+    pub secondary_offset: u32,
 }
 
 impl RotationVersion {
+    /// A version whose first person takes the first shift of the schedule.
+    pub fn new(effective_from: DateTime<Utc>, interval: u32, unit: RotationUnit, primary: Vec<Uuid>, secondary: Vec<Uuid>) -> Self {
+        RotationVersion { effective_from, interval, unit, primary, secondary, primary_offset: 0, secondary_offset: 0 }
+    }
+
+    /// Position in the participant list for shift `n`. The list must not be empty.
+    fn position(&self, layer: Layer, n: i64) -> usize {
+        let offset = match layer {
+            Layer::Primary => self.primary_offset,
+            Layer::Secondary => self.secondary_offset,
+        };
+        (n + i64::from(offset)).rem_euclid(self.participants(layer).len() as i64) as usize
+    }
+
     fn participants(&self, layer: Layer) -> &[Uuid] {
         match layer {
             Layer::Primary => &self.primary,
@@ -250,8 +268,7 @@ impl ScheduleSpec {
                 }
                 let natural_end = self.boundary(version, n + 1);
                 let end = range_end.map_or(natural_end, |e| natural_end.min(e));
-                let len = participants.len() as i64;
-                let user_id = participants[n.rem_euclid(len) as usize];
+                let user_id = participants[version.position(layer, n)];
                 shifts.push(Shift { layer, user_id, start, end, source: ShiftSource::Rotation { index: n } });
                 n += 1;
             }
@@ -333,6 +350,62 @@ impl ScheduleSpec {
             }
         }
         false
+    }
+
+    /// Set the offsets of `next`, a version about to be added to this schedule, so that turns
+    /// continue instead of being dealt again:
+    /// * taking over mid-shift, whoever the rotation has on call stays until their hand-over;
+    /// * taking over at a hand-over, the person after the outgoing one in the new order is next;
+    /// * if that person is no longer in the list, their successor in the old order steps in.
+    ///
+    /// Versions from `next.effective_from` on are ignored: `next` replaces them.
+    pub fn continue_turns(&self, next: &mut RotationVersion) {
+        let at = next.effective_from;
+        (next.primary_offset, next.secondary_offset) = (0, 0);
+        let Some(old) = self.versions.iter().rfind(|v| v.effective_from < at).or_else(|| self.versions.first()) else { return };
+        if at <= self.start || next.primary.is_empty() {
+            return;
+        }
+        let due = self.index_at(old, at);
+        let handing_over = self.boundary(old, due) == at;
+        let last = if handing_over { due - 1 } else { due };
+        let holder = |layer| {
+            let people = old.participants(layer);
+            (!people.is_empty()).then(|| old.position(layer, last))
+        };
+        // The position in the new list of whoever is on call from `at`, if anyone carries over.
+        let target = |layer| {
+            let (before, after) = (old.participants(layer), next.participants(layer));
+            let held = holder(layer)?;
+            (0..before.len()).find_map(|step| {
+                let position = after.iter().position(|u| *u == before[(held + step) % before.len()])?;
+                Some(if step == 0 && handing_over { (position + 1) % after.len() } else { position })
+            })
+        };
+        let primary = target(Layer::Primary).unwrap_or(0);
+        // A new backup list lines up with the primary one, as it would at the start of a schedule.
+        let mut secondary = target(Layer::Secondary).unwrap_or(primary);
+
+        // Someone stepping in as primary may be the current backup. Move the backup one on when
+        // that leaves fewer shifts with one person on both layers.
+        let (p, s) = (&next.primary, &next.secondary);
+        if !s.is_empty() && (*p != old.primary || *s != old.secondary) {
+            let doubled = |secondary: usize| (0..p.len() * s.len()).filter(|k| p[(primary + k) % p.len()] == s[(secondary + k) % s.len()]).count();
+            let was_doubled = holder(Layer::Primary).zip(holder(Layer::Secondary)).is_some_and(|(a, b)| old.primary[a] == old.secondary[b]);
+            if p[primary] == s[secondary % s.len()] && !was_doubled && doubled(secondary + 1) < doubled(secondary) {
+                secondary += 1;
+            }
+        }
+
+        let n = self.index_at(next, at);
+        let offset = |position: usize, len: usize| (position as i64 - n).rem_euclid(len.max(1) as i64) as u32;
+        (next.primary_offset, next.secondary_offset) = (offset(primary, p.len()), offset(secondary, s.len()));
+    }
+
+    /// Add `version`, replacing any that would begin at the same time or later.
+    pub fn supersede(&mut self, version: RotationVersion) {
+        self.versions.retain(|v| v.effective_from < version.effective_from);
+        self.versions.push(version);
     }
 
     /// The next instant after `t` at which the rotation (not an override) hands over `layer`.
@@ -417,13 +490,8 @@ mod tests {
     }
 
     fn version(from: DateTime<Utc>, interval: u32, unit: RotationUnit, primary: &[u128], secondary: &[u128]) -> RotationVersion {
-        RotationVersion {
-            effective_from: from,
-            interval,
-            unit,
-            primary: primary.iter().map(|n| user(*n)).collect(),
-            secondary: secondary.iter().map(|n| user(*n)).collect(),
-        }
+        let people = |list: &[u128]| list.iter().map(|n| user(*n)).collect();
+        RotationVersion::new(from, interval, unit, people(primary), people(secondary))
     }
 
     const RIKY: u128 = 1;
@@ -599,18 +667,20 @@ mod tests {
 
         // On 20 November, Andi leaves the rotation. Edit applies from that moment.
         let edit_at = local(tz, 2026, 11, 20, 15, 0);
-        spec.versions.push(version(edit_at, 7, RotationUnit::Days, &[RIKY, BUDI], &[]));
-        let spec = ScheduleSpec::new(spec.timezone, spec.start, spec.end, spec.versions, spec.overrides);
+        let mut edited = version(edit_at, 7, RotationUnit::Days, &[RIKY, BUDI], &[]);
+        spec.continue_turns(&mut edited);
+        spec.supersede(edited);
 
         assert_eq!(spec.on_call_at(Layer::Primary, history_point).unwrap(), before);
-        // Week index 2 (17 Nov) under the new list [Riky, Budi] -> index 2 % 2 = 0 -> Riky.
+        // Budi is in the middle of a week and stays until it ends.
         let after = spec.on_call_at(Layer::Primary, edit_at).unwrap();
-        assert_eq!(after.user_id, user(RIKY));
+        assert_eq!(after.user_id, user(BUDI));
         assert_eq!(after.start, edit_at);
         assert_eq!(after.end, local(tz, 2026, 11, 24, 9, 0));
         // Budi's shift before the edit is preserved and ends exactly at the edit.
         let budi = spec.on_call_at(Layer::Primary, edit_at - Duration::seconds(1)).unwrap();
         assert_eq!((budi.user_id, budi.end), (user(BUDI), edit_at));
+        assert_eq!(spec.on_call_at(Layer::Primary, after.end).unwrap().user_id, user(RIKY));
     }
 
     #[test]
@@ -744,7 +814,9 @@ mod tests {
                 let unit = units[next(3) as usize];
                 let interval = 1 + next(if unit == RotationUnit::Hours { 36 } else { 4 }) as u32;
                 let people = |n: i64, shift: i64| (0..n).map(|i| 1 + ((i + shift) % 5) as u128).collect::<Vec<_>>();
-                versions.push(version(effective, interval, unit, &people(1 + next(4), next(5)), &people(next(4), next(5))));
+                let mut v = version(effective, interval, unit, &people(1 + next(4), next(5)), &people(next(4), next(5)));
+                (v.primary_offset, v.secondary_offset) = (next(9) as u32, next(9) as u32);
+                versions.push(v);
                 effective += Duration::minutes(1 + next(20 * 24 * 60));
             }
             let overrides: Vec<Override> = (0..next(5))
@@ -774,7 +846,8 @@ mod tests {
                     n += 1;
                 }
                 let people = v.participants(layer);
-                (!people.is_empty()).then(|| people[n as usize % people.len()])
+                let offset = if layer == Layer::Primary { v.primary_offset } else { v.secondary_offset };
+                (!people.is_empty()).then(|| people[(n as usize + offset as usize) % people.len()])
             };
 
             let (from, to) = (start - Duration::days(2), start + Duration::days(70));
@@ -801,6 +874,113 @@ mod tests {
                 let edges: std::collections::BTreeSet<_> = shifts.iter().flat_map(|s| [s.start, s.end]).filter(|t| *t < to).collect();
                 let changes = edges.iter().filter(|t| naive(layer, **t - Duration::seconds(1)) != naive(layer, **t)).count();
                 assert_eq!(transitions.len(), changes, "case {case}, {layer:?}");
+            }
+        }
+    }
+
+    /// Who is on call for each of the next `count` rotation shifts from `t`, as (primary, secondary).
+    fn turns(spec: &ScheduleSpec, t: DateTime<Utc>, count: usize) -> Vec<(u128, u128)> {
+        let id = |s: Option<Shift>| s.map_or(0, |s| s.user_id.as_u128());
+        let mut at = t;
+        (0..count)
+            .map(|_| {
+                let pair = (id(spec.on_call_at(Layer::Primary, at)), id(spec.on_call_at(Layer::Secondary, at)));
+                at = spec.next_rotation_boundary(Layer::Primary, at).unwrap();
+                pair
+            })
+            .collect()
+    }
+
+    /// A daily rotation edited on `day` (plus `hours`), seen from the edit on.
+    fn after_edit(old: (&[u128], &[u128]), day: i64, hours: i64, new: (&[u128], &[u128])) -> Vec<(u128, u128)> {
+        let start = local(chrono_tz::UTC, 2026, 1, 1, 9, 0);
+        let mut spec = ScheduleSpec::new(chrono_tz::UTC, start, None, vec![version(start, 1, RotationUnit::Days, old.0, old.1)], vec![]);
+        let at = start + Duration::days(day) + Duration::hours(hours);
+        let mut edited = version(at, 1, RotationUnit::Days, new.0, new.1);
+        spec.continue_turns(&mut edited);
+        spec.supersede(edited);
+        turns(&spec, at, 4)
+    }
+
+    #[test]
+    fn turns_continue_after_an_edit() {
+        const CICI: u128 = 4;
+        let primary = |t: Vec<(u128, u128)>| t.into_iter().map(|p| p.0).collect::<Vec<_>>();
+        let three: (&[u128], &[u128]) = (&[RIKY, ANDI, BUDI], &[]);
+        // Day 1 is Andi's. Mid-shift, Andi stays, whoever joins or leaves.
+        assert_eq!(primary(after_edit(three, 1, 5, (&[RIKY, ANDI, BUDI, CICI], &[]))), [ANDI, BUDI, CICI, RIKY]);
+        assert_eq!(primary(after_edit(three, 1, 5, (&[ANDI, BUDI], &[]))), [ANDI, BUDI, ANDI, BUDI]);
+        assert_eq!(primary(after_edit(three, 1, 5, (&[BUDI, ANDI, RIKY], &[]))), [ANDI, RIKY, BUDI, ANDI]);
+        // Andi leaves mid-shift: the next person steps in, once.
+        assert_eq!(primary(after_edit(three, 1, 5, (&[RIKY, BUDI], &[]))), [BUDI, RIKY, BUDI, RIKY]);
+        // At the end of Andi's shift, whoever follows Andi in the new order is next.
+        assert_eq!(primary(after_edit(three, 2, 0, (&[RIKY, ANDI, CICI, BUDI], &[]))), [CICI, BUDI, RIKY, ANDI]);
+        assert_eq!(primary(after_edit(three, 2, 0, (&[RIKY, ANDI], &[]))), [RIKY, ANDI, RIKY, ANDI]);
+        assert_eq!(primary(after_edit(three, 2, 0, (&[RIKY, BUDI], &[]))), [BUDI, RIKY, BUDI, RIKY]);
+        // Nobody carries over: the new list starts at its top.
+        assert_eq!(primary(after_edit(three, 2, 0, (&[CICI, 5], &[]))), [CICI, 5, CICI, 5]);
+    }
+
+    #[test]
+    fn primary_and_backup_stay_different_people_after_an_edit() {
+        // Riky leaves while on call with Andi as backup: Andi steps in, so Budi becomes backup.
+        assert_eq!(after_edit((&[RIKY, ANDI, BUDI], &[ANDI, BUDI, RIKY]), 0, 5, (&[ANDI, BUDI], &[ANDI, BUDI])), [(2, 3), (3, 2), (2, 3), (3, 2)]);
+        // A backup list added later lines up with the primary one.
+        assert_eq!(after_edit((&[RIKY, ANDI], &[]), 1, 5, (&[RIKY, ANDI], &[ANDI, RIKY])), [(2, 1), (1, 2), (2, 1), (1, 2)]);
+    }
+
+    /// Over many random edits: nobody present in both lists is cut off mid-shift, nobody serves
+    /// twice in a row, an unchanged list changes nothing, and history is never touched.
+    #[test]
+    fn edits_never_repeat_or_interrupt_a_turn() {
+        let mut seed: u64 = 0xD1CE;
+        let mut next = move |max: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as i64) % max
+        };
+        for case in 0..600 {
+            let tz: Tz = ["Asia/Jakarta", "America/New_York", "Australia/Lord_Howe"][next(3) as usize].parse().unwrap();
+            let start = local(tz, 2026, 1, 1, 9, 0) + Duration::days(next(300));
+            let (unit, interval) = [(RotationUnit::Hours, 12), (RotationUnit::Days, 1), (RotationUnit::Weeks, 1)][next(3) as usize];
+            let mut shuffled = |n: usize| {
+                let mut pool: Vec<u128> = (1..=6).collect();
+                (0..n).map(|_| pool.remove(next(pool.len() as i64) as usize)).collect::<Vec<_>>()
+            };
+            let lists: Vec<Vec<u128>> = (0..5).map(|i| shuffled(2 + (case + i) % 4)).collect();
+            let mut spec = ScheduleSpec::new(tz, start, None, vec![version(start, interval, unit, &lists[0], &[])], vec![]);
+            let mut at = start;
+            for list in &lists[1..] {
+                at += Duration::minutes(1 + next(40 * 24 * 60));
+                if next(2) == 0 {
+                    at = spec.next_rotation_boundary(Layer::Primary, at).unwrap();
+                }
+                let before = spec.on_call_at(Layer::Primary, at - Duration::seconds(1)).unwrap();
+                let due = spec.on_call_at(Layer::Primary, at).unwrap();
+                let history = spec.layer_shifts(Layer::Primary, start, at);
+
+                let mut same = version(at, interval, unit, &[], &[]);
+                same.primary = spec.versions.last().unwrap().primary.clone();
+                let mut untouched = spec.clone();
+                untouched.continue_turns(&mut same);
+                untouched.supersede(same);
+                assert_eq!(turns(&untouched, at, 8), turns(&spec, at, 8), "case {case}: saving the same list moved a turn");
+
+                let mut edited = version(at, interval, unit, list, &[]);
+                spec.continue_turns(&mut edited);
+                spec.supersede(edited);
+                let after = spec.on_call_at(Layer::Primary, at).unwrap();
+                if before.end > at && list.contains(&before.user_id.as_u128()) {
+                    assert_eq!(after.user_id, before.user_id, "case {case}: cut off mid-shift");
+                    assert_eq!(after.end, due.end, "case {case}: the hand-over moved");
+                } else {
+                    assert_ne!(after.user_id, before.user_id, "case {case}: two shifts in a row");
+                }
+                for pair in turns(&spec, at, 12).windows(2) {
+                    assert_ne!(pair[0].0, pair[1].0, "case {case}: two shifts in a row");
+                }
+                for (a, b) in history.iter().zip(spec.layer_shifts(Layer::Primary, start, at)) {
+                    assert_eq!((a.user_id, a.start, a.end.min(at)), (b.user_id, b.start, b.end.min(at)), "case {case}: history changed");
+                }
             }
         }
     }

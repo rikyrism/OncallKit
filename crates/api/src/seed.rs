@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::{
     config::Config,
     schedules::{
-        engine::{resolve_local, RotationUnit},
+        engine::{resolve_local, RotationUnit, RotationVersion},
         repo,
     },
 };
@@ -93,7 +93,13 @@ pub async fn seed_demo(db: &PgPool, config: &Config, owner_email: &str) -> Resul
     .bind(ids[0])
     .fetch_one(&mut *tx)
     .await?;
-    repo::insert_version(&mut tx, schedule_id, start, 7, RotationUnit::Days, &[ids[1], ids[2], ids[3]], &[ids[4], ids[1]], Some(ids[0])).await?;
+    repo::insert_version(
+        &mut tx,
+        schedule_id,
+        &RotationVersion::new(start, 7, RotationUnit::Days, vec![ids[1], ids[2], ids[3]], vec![ids[4], ids[1]]),
+        Some(ids[0]),
+    )
+    .await?;
 
     let daily_start = resolve_local(tz, (today - Duration::days(2)).and_hms_opt(9, 0, 0).unwrap());
     let daily_id: Uuid = sqlx::query_scalar(
@@ -107,7 +113,8 @@ pub async fn seed_demo(db: &PgPool, config: &Config, owner_email: &str) -> Resul
     .bind(ids[0])
     .fetch_one(&mut *tx)
     .await?;
-    repo::insert_version(&mut tx, daily_id, daily_start, 1, RotationUnit::Days, &[ids[2], ids[3], ids[4]], &[], Some(ids[0])).await?;
+    repo::insert_version(&mut tx, daily_id, &RotationVersion::new(daily_start, 1, RotationUnit::Days, vec![ids[2], ids[3], ids[4]], vec![]), Some(ids[0]))
+        .await?;
     tx.commit().await?;
     Ok(org_id)
 }

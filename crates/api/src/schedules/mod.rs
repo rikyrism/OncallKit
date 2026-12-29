@@ -107,6 +107,12 @@ pub struct RotationInput {
     pub secondary: Vec<Uuid>,
 }
 
+impl RotationInput {
+    fn version(&self, effective_from: DateTime<Utc>) -> RotationVersion {
+        RotationVersion::new(effective_from, self.interval, self.unit, self.primary.clone(), self.secondary.clone())
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ScheduleInput {
     pub name: String,
@@ -142,13 +148,7 @@ fn validate_rotation(rotation: &RotationInput) -> AppResult<()> {
     if rotation.primary.len() > 100 || rotation.secondary.len() > 100 {
         return Err(AppError::validation("rotation.primary", "a rotation can have at most 100 people"));
     }
-    let version = RotationVersion {
-        effective_from: Utc::now(),
-        interval: rotation.interval,
-        unit: rotation.unit,
-        primary: rotation.primary.clone(),
-        secondary: rotation.secondary.clone(),
-    };
+    let version = rotation.version(Utc::now());
     engine::validate_version(&version).map_err(|e| AppError::validation("rotation.primary", e.to_string()))
 }
 
@@ -216,33 +216,66 @@ pub async fn get(State(state): State<AppState>, ctx: OrgContext, Path(id): Path<
 pub struct Preview {
     pub start_at: DateTime<Utc>,
     pub end_at: Option<DateTime<Utc>>,
+    /// When the previewed rotation takes over; the start, unless it changes a running schedule.
+    pub effective_from: DateTime<Utc>,
     pub shifts: Vec<Shift>,
 }
 
+#[derive(Deserialize)]
+pub struct PreviewInput {
+    #[serde(flatten)]
+    schedule: ScheduleInput,
+    /// The schedule being edited. Once it has started, the preview continues from its real turns.
+    schedule_id: Option<Uuid>,
+    /// When the changed rotation would take over. Omit it when the rotation stays as saved.
+    apply_from: Option<ApplyFrom>,
+}
+
+/// The version an edit of a running schedule adds. Used by the preview and by the edit itself, so
+/// they cannot disagree.
+fn edited_version(spec: &ScheduleSpec, rotation: &RotationInput, apply_from: Option<ApplyFrom>, now: DateTime<Utc>) -> RotationVersion {
+    let effective_from = match apply_from {
+        // No hand-over left before the end: the last shift still finishes as planned, so the new
+        // rotation only matters if the schedule is extended later.
+        Some(ApplyFrom::NextRotation) => spec.next_rotation_boundary(Layer::Primary, now).or(spec.end.filter(|end| *end > now)).unwrap_or(now),
+        _ => now,
+    };
+    let mut version = rotation.version(effective_from);
+    spec.continue_turns(&mut version);
+    version
+}
+
 /// Show the shifts a configuration would produce, without saving anything.
-pub async fn preview(State(state): State<AppState>, ctx: OrgContext, Json(body): Json<ScheduleInput>) -> AppResult<Json<Preview>> {
+pub async fn preview(State(state): State<AppState>, ctx: OrgContext, Json(input): Json<PreviewInput>) -> AppResult<Json<Preview>> {
+    let body = input.schedule;
     validate_rotation(&body.rotation)?;
     let times = validate_times(&body.timezone, &body.start_local, body.end_local.as_deref())?;
     let mut tx = state.db.begin().await?;
     ensure_members(&mut tx, ctx.organization_id, &[body.rotation.primary.clone(), body.rotation.secondary.clone()].concat()).await?;
     tx.rollback().await?;
-    let spec = ScheduleSpec::new(
-        times.tz,
-        times.start,
-        times.end,
-        vec![RotationVersion {
-            effective_from: times.start,
-            interval: body.rotation.interval,
-            unit: body.rotation.unit,
-            primary: body.rotation.primary,
-            secondary: body.rotation.secondary,
-        }],
-        vec![],
-    );
-    let from = times.start.max(Utc::now() - Duration::days(1));
+    let now = Utc::now();
+    let running = match input.schedule_id {
+        Some(id) => Some(repo::load_one(&state.db, ctx.organization_id, id).await?).filter(|l| l.row.start_at <= now),
+        None => None,
+    };
+    let (spec, effective_from, from) = match running {
+        Some(loaded) => {
+            let mut spec = ScheduleSpec { end: times.end, overrides: vec![], ..loaded.spec };
+            if input.apply_from.is_some() {
+                let version = edited_version(&spec, &body.rotation, input.apply_from, now);
+                spec.supersede(version);
+            }
+            let effective_from = spec.versions.last().map_or(spec.start, |v| v.effective_from);
+            (spec, effective_from, effective_from.max(now))
+        }
+        None => {
+            let spec = ScheduleSpec::new(times.tz, times.start, times.end, vec![body.rotation.version(times.start)], vec![]);
+            (spec, times.start, times.start.max(now - Duration::days(1)))
+        }
+    };
     let mut shifts = spec.shifts(from, from + Duration::days(120));
     shifts.truncate(60);
-    Ok(Json(Preview { start_at: times.start, end_at: times.end, shifts }))
+    Ok(Json(Preview { start_at: spec.start, end_at: spec.end, effective_from, shifts }))
 }
 
 pub async fn create(State(state): State<AppState>, ctx: OrgContext, Json(body): Json<ScheduleInput>) -> AppResult<(StatusCode, Json<ScheduleDetail>)> {
@@ -273,17 +306,7 @@ pub async fn create(State(state): State<AppState>, ctx: OrgContext, Json(body): 
     .bind(ctx.user_id())
     .fetch_one(&mut *tx)
     .await?;
-    repo::insert_version(
-        &mut tx,
-        id,
-        times.start,
-        body.rotation.interval,
-        body.rotation.unit,
-        &body.rotation.primary,
-        &body.rotation.secondary,
-        Some(ctx.user_id()),
-    )
-    .await?;
+    repo::insert_version(&mut tx, id, &body.rotation.version(times.start), Some(ctx.user_id())).await?;
     audit::record_tx(&mut tx, Some(ctx.organization_id), Some(ctx.user_id()), "schedule.created", "schedule", Some(id), json!({ "name": name })).await?;
     let payload = EventPayload {
         schedule_id: Some(id),
@@ -314,7 +337,7 @@ pub async fn create(State(state): State<AppState>, ctx: OrgContext, Json(body): 
     Ok((StatusCode::CREATED, detail))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApplyFrom {
     /// The new rotation takes over immediately.
@@ -414,24 +437,18 @@ pub async fn update(State(state): State<AppState>, ctx: OrgContext, Path(id): Pa
         if !started {
             // Nothing has happened yet: replace the configuration outright.
             sqlx::query("DELETE FROM schedule_versions WHERE schedule_id = $1").bind(id).execute(&mut *tx).await?;
-            repo::insert_version(&mut tx, id, times.start, rotation.interval, rotation.unit, &rotation.primary, &rotation.secondary, Some(ctx.user_id()))
-                .await?;
+            repo::insert_version(&mut tx, id, &rotation.version(times.start), Some(ctx.user_id())).await?;
             change = json!({ "rotation": "replaced" });
         } else {
-            let effective_from = match body.apply_from {
-                // No hand-over left before the end: the last shift still finishes as planned, so the
-                // new rotation only matters if the schedule is extended later.
-                Some(ApplyFrom::NextRotation) => {
-                    let mut spec = loaded.spec.clone();
-                    spec.end = times.end;
-                    spec.next_rotation_boundary(Layer::Primary, now).or(times.end.filter(|end| *end > now)).unwrap_or(now)
-                }
-                _ => now,
-            };
+            // Read again now that the row is locked: another edit may have finished in between.
+            let versions = repo::load_versions(&mut tx, &[id]).await?.remove(&id).unwrap_or_default();
+            let mut spec = repo::build_spec(row, &versions, &[]);
+            spec.end = times.end;
+            let version = edited_version(&spec, rotation, body.apply_from, now);
+            let effective_from = version.effective_from;
             // Versions scheduled after this one are replaced by it.
             sqlx::query("DELETE FROM schedule_versions WHERE schedule_id = $1 AND effective_from > $2").bind(id).bind(effective_from).execute(&mut *tx).await?;
-            repo::insert_version(&mut tx, id, effective_from, rotation.interval, rotation.unit, &rotation.primary, &rotation.secondary, Some(ctx.user_id()))
-                .await?;
+            repo::insert_version(&mut tx, id, &version, Some(ctx.user_id())).await?;
             change = json!({ "rotation": "new_version", "effective_from": effective_from });
         }
     } else if !started && times.start != row.start_at {
@@ -444,7 +461,11 @@ pub async fn update(State(state): State<AppState>, ctx: OrgContext, Path(id): Pa
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE schedule_versions SET effective_from = $2 WHERE schedule_id = $1").bind(id).bind(times.start).execute(&mut *tx).await?;
+        sqlx::query("UPDATE schedule_versions SET effective_from = $2, primary_offset = 0, secondary_offset = 0 WHERE schedule_id = $1")
+            .bind(id)
+            .bind(times.start)
+            .execute(&mut *tx)
+            .await?;
     }
     audit::record_tx(&mut tx, Some(ctx.organization_id), Some(ctx.user_id()), "schedule.updated", "schedule", Some(id), change.clone()).await?;
     if body.status.as_deref() == Some("archived") {

@@ -453,3 +453,65 @@ async fn joining_and_leaving_organizations_keeps_every_session_usable(pool: PgPo
     let (_, me) = app.get("/api/v1/me", &laptop).await;
     assert_eq!(me["active_organization_id"], orgs[0]);
 }
+
+/// The people on call for the next rotation shifts, starting with the current one.
+async fn next_people(app: &TestApp, session: &common::Session, id: &str) -> Vec<String> {
+    let query = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let now = Utc::now();
+    let (status, shifts) = app.get(&format!("/api/v1/schedules/{id}/assignments?from={}&to={}", query(now), query(now + Duration::days(5))), session).await;
+    assert_eq!(status, StatusCode::OK, "{shifts}");
+    let shifts = shifts.as_array().unwrap().iter().filter(|s| s["layer"] == "primary");
+    shifts.map(|s| s["user_id"].as_str().unwrap().to_string()).take(5).collect()
+}
+
+#[sqlx::test(migrator = "oncallkit::MIGRATOR")]
+async fn turns_continue_when_people_join_or_leave(pool: PgPool) {
+    let app = TestApp::new(pool);
+    let owner = app.login("riky@acme.test").await;
+    let people = app.org_with_members(&owner, &[("andi@acme.test", "member"), ("budi@acme.test", "member"), ("cici@acme.test", "member")]).await;
+    let riky = app.user_id(&owner).await;
+    let (andi, budi, cici) = (people[0].1.clone(), people[1].1.clone(), people[2].1.clone());
+
+    // A daily rotation in its eleventh shift: Andi's.
+    let start_local = jakarta(Utc::now() - Duration::days(10) - Duration::hours(3));
+    let schedule = |primary: Vec<&String>| json!({ "name": "Daily", "timezone": "Asia/Jakarta", "start_local": start_local, "rotation": { "interval": 1, "unit": "days", "primary": primary } });
+    let (_, created) = app.post("/api/v1/schedules", &owner, schedule(vec![&riky, &andi, &budi])).await;
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["on_call"]["primary"]["user_id"], andi.as_str());
+
+    for (apply_from, order, expected) in [
+        ("now", vec![&riky, &andi, &budi, &cici], [&andi, &budi, &cici, &riky, &andi]),
+        ("next_rotation", vec![&riky, &andi, &cici, &budi], [&andi, &cici, &budi, &riky, &andi]),
+    ] {
+        // The preview promises exactly what saving then does.
+        let mut input = schedule(order);
+        input["schedule_id"] = json!(id);
+        input["apply_from"] = json!(apply_from);
+        let (status, preview) = app.post("/api/v1/schedules/preview", &owner, input.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        let (status, saved) = app.patch(&format!("/api/v1/schedules/{id}"), &owner, json!({ "rotation": input["rotation"], "apply_from": apply_from })).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let actual = next_people(&app, &owner, &id).await;
+        assert_eq!(actual, expected.map(String::clone), "{apply_from}");
+        let promised: Vec<&str> = preview["shifts"].as_array().unwrap().iter().map(|s| s["user_id"].as_str().unwrap()).take(4).collect();
+        let skip = usize::from(apply_from == "next_rotation");
+        assert_eq!(promised, actual[skip..].iter().map(String::as_str).chain([budi.as_str()]).take(4).collect::<Vec<_>>(), "{apply_from}");
+    }
+
+    // Someone else leaves: Andi keeps the shift, and the planned order simply loses a turn.
+    let (status, _) = app.delete(&format!("/api/v1/members/{cici}"), &owner).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(next_people(&app, &owner, &id).await, [&andi, &budi, &riky, &andi, &budi].map(String::clone));
+    // Andi leaves mid-shift: Budi steps in now, and does not get the next shift as well.
+    let (status, _) = app.delete(&format!("/api/v1/members/{andi}"), &owner).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(next_people(&app, &owner, &id).await, [&budi, &riky, &budi, &riky, &budi].map(String::clone));
+
+    // Another organization's schedule cannot be previewed.
+    let other = app.login("eve@other.test").await;
+    app.post("/api/v1/organizations", &other, json!({ "name": "Other" })).await;
+    let eve = app.user_id(&other).await;
+    let mut input = schedule(vec![&eve]);
+    input["schedule_id"] = json!(id);
+    assert_eq!(app.post("/api/v1/schedules/preview", &other, input).await.0, StatusCode::NOT_FOUND);
+}

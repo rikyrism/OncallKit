@@ -20,7 +20,8 @@ OncallKit 0.1 is early software. These are the gaps we know about.
 ## Scheduling
 
 - One rotation cadence per schedule, shared by its primary and secondary layers. Their participant lists are independent.
-- Adding or removing people changes whose turn it is: the shift count since the start is kept and divided by the new number of people. The same person can therefore serve twice in a row around the change. The edit form previews the exact result before you save; use the order of the list, or an override, to adjust it.
+- To put a particular person on call right away, add an override. Editing the rotation keeps whoever is on call until their hand-over, as long as they stay in the list.
+- Changing the length of shifts keeps hand-overs aligned to the schedule's start, so the first shift after such an edit can be shorter than the rest.
 - No per-day restrictions (for example weekdays only, or business hours) yet.
 - A schedule's start and timezone cannot change after it starts; create a new schedule instead.
 - The planner reads all non-archived schedules every minute. That is fine for hundreds of schedules; thousands would want incremental planning.

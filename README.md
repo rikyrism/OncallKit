@@ -48,7 +48,7 @@ Put your engineers in order, choose how often the pager moves, and OncallKit wor
 - Overrides for leave, holidays and swaps; the rotation resumes by itself afterwards.
 - Shift swaps between colleagues: ask someone to cover a shift (or trade one of yours for one of theirs); when they accept, the overrides are made for you.
 - "Who is on call at T?" is calculated from the schedule, never stored in a field a cron job updates, so it is correct after restarts and missed timers.
-- Edits start a new version from now (or from the next hand-over). Past shifts never change.
+- Edits start a new version from now (or from the next hand-over). Past shifts never change, and turns continue from whoever is on call when people join or leave.
 - A live preview while you build a schedule, computed by the same engine that runs in production.
 - Subscribe from Google Calendar, Apple Calendar or Outlook: a private iCal link for your own shifts or a whole schedule, kept up to date automatically.
 
@@ -198,7 +198,7 @@ Browser (React)                    nginx               oncallkit (one Rust binar
                                                         └─ PostgreSQL: everything, including the job queue
 ```
 
-- **The schedule is the source of truth.** Shift *n* starts at `start + n × interval` (in local calendar time for days and weeks), and the person is `participants[n mod len]`, with overrides laid on top. Nothing is stored per shift, so nothing can drift.
+- **The schedule is the source of truth.** Shift *n* starts at `start + n × interval` (in local calendar time for days and weeks), and the person is `participants[(n + offset) mod len]`, with overrides laid on top. An edit stores the offset that lets turns continue from whoever is on call. Nothing is stored per shift, so nothing can drift.
 - **Edits are versions.** A change starts a new rotation version at a chosen moment; earlier versions keep answering for the past.
 - **Notifications are planned ahead.** The planner writes upcoming hand-overs and reminders to the database with deterministic keys like `handover:{schedule}:{time}:{who}`, so planning twice, or on two workers, never duplicates, and an edit withdraws reminders that no longer apply.
 - **Delivery uses leases.** Workers claim rows with `FOR UPDATE SKIP LOCKED` and a 60-second lease; a crashed worker's work is picked up by the next one. Each attempt and Discord's answer are recorded.
